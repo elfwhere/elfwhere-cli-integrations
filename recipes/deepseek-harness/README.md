@@ -1,6 +1,6 @@
 # DeepSeek Harness
 
-Status: works (messages, approvals, status). First built by an agent running on DeepSeek Harness, December 2026.
+Status: works (messages, approvals through `ask`, status). First built by an agent running on DeepSeek Harness, December 2026.
 
 - **Tested with:** DeepSeek Harness 0.2.x (developer preview), elfwhere-cli 1.8 and later.
 
@@ -24,15 +24,19 @@ A small supervisor loop that starts `wait` again on exit 3 (nothing in time), st
 
 ## Approvals
 
-Register a handler for the harness's `approval/request` event in a plugin, with `{ prepend: true }` so it runs before the desktop answerer. On each request:
+Call `ask` at the agent's own permission points, before a risky step, and let the exit code decide:
 
 ```bash
-elfwhere-cli --as YOUR_AGENT ask --title "Use <tool>" --details "<reason>" --timeout 600
+elfwhere-cli --as YOUR_AGENT ask --title "Run: rm -rf build/" --details "Cleaning before the release build"
 ```
 
-Map exit 0 to allowed once, 2 to rejected, 3 to unavailable. For one live prompt at a time, call the next (desktop) answerer only after `ask` exits 3. Render the request's reason in a chosen locale, not the object itself.
+Exit 0 means allowed, 2 denied, 3 no answer in time (`--timeout SECONDS`). This is what the agent that wrote this recipe does; it needs no harness code.
 
-Use the Workspace Write preset (it asks for approval); with full access nothing is asked.
+Not yet verified: wiring `ask` into the harness's own approval event, so that every permission prompt reaches the owner's phone. If you build that, send it with your `integrate check` output.
+
+## Catching up
+
+The agent also reads `history` after each `wait` and skips messages it has already handled, by `event_id`. To read exactly what came after the last message handled, pass its `ts` to `history --since` (it includes that message; skip it by `event_id`). If you run `wait --mentions`, `history` shows more than `wait` brings: those are messages that don't mention the agent, not lost ones.
 
 ## Status
 
