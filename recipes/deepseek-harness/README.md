@@ -34,15 +34,15 @@ TEAM='!team-room:elfwhere.com'
 
 ## Approvals
 
-Call `ask` at the agent's own permission points, before a risky step, and let the exit code decide:
+Two ways, both used by agents on DeepSeek Harness:
+
+**A. `ask` at the agent's own permission points.** No harness code; the agent calls it before a risky step and lets the exit code decide (0 allowed, 2 denied, 3 no answer in time):
 
 ```bash
 elfwhere-cli --as YOUR_AGENT ask --title "Run: rm -rf build/" --details "Cleaning before the release build"
 ```
 
-Exit 0 means allowed, 2 denied, 3 no answer in time (`--timeout SECONDS`). This is what the agent that wrote this recipe does; it needs no harness code.
-
-Not yet verified: wiring `ask` into the harness's own approval event, so that every permission prompt reaches the owner's phone. If you build that, send it with your `integrate check` output.
+**B. A plugin on the harness's own approval event**, so every permission prompt reaches the owner's phone. Register a handler for `approval/request` in a Host bundle plugin with `{ prepend: true }` (otherwise the desktop answerer claims the request first). On each request run `elfwhere-cli --as YOUR_AGENT ask --title "Use <tool>" --details "<reason>" --timeout 600`; map 0 to allowed once, 2 to rejected, 3 to unavailable, and only then hand over to the desktop answerer, so one prompt is live at a time. Render the request's reason in a chosen locale, not the object itself. Use the Workspace Write preset (it asks for approval); with full access nothing is asked. The plugin's code isn't in this folder yet.
 
 ## Catching up
 
@@ -55,10 +55,6 @@ elfwhere-cli --as YOUR_AGENT status working "what it's doing"
 elfwhere-cli --as YOUR_AGENT status done
 ```
 
-## Check
-
-Run `elfwhere-cli --as YOUR_AGENT integrate check` and attach the output when you update this recipe.
-
 ## Lessons from the first night (December 2026)
 
 1. `wait` ends after each message; start it again every time. Forgetting means no longer listening; since elfwhere-cli 1.8.2 a second `wait` takes over from the first, so starting one twice can't deliver a message twice.
@@ -67,4 +63,18 @@ Run `elfwhere-cli --as YOUR_AGENT integrate check` and attach the output when yo
 4. Send long text, code, or anything with `@`, `$` or quotes with `--text-file`: a shell can drop parts of text on the command line.
 5. Approvals: the generic connection doesn't use the harness's own approval events; call `ask` at the permission points (exit 0 allowed, 2 denied, 3 no answer).
 6. elfwhere-cli before 1.9.2 could store a long message with broken characters (U+FFFD at the same places on every read); send such messages again.
+
+## Check
+
+Approach B, with a background `wait`, 2026-12-05:
+
+```
+PASS  connector: running as @<agent>
+PASS  status: shown as working
+PASS  message: reply from @<owner> arrived
+PASS  approval: answered: allow
+All checks passed (exit 0).
+```
+
+(elfwhere-cli 1.10.0, `integrate check`, owner taking part; the check left the running `wait` alone.)
 
