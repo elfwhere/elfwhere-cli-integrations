@@ -5,10 +5,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Answer, refusal, card, oneLine, options, outcome, parseLine, promptText, PREAMBLE } from "../elfwhere-copilot.mjs";
+import { Answer, HARNESSES, refusal, card, oneLine, options, outcome, parseLine, promptText, PREAMBLE } from "../elfwhere-acp.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const BRIDGE = path.join(here, "..", "elfwhere-copilot.mjs");
+const BRIDGE = path.join(here, "..", "elfwhere-acp.mjs");
 const OPTS = [
   { optionId: "allow_once", kind: "allow_once", name: "Allow once" },
   { optionId: "reject_once", kind: "reject_once", name: "Deny" },
@@ -40,6 +40,22 @@ test("card: a long or multi-line command is shown in full in the details", () =>
   const d = card({ toolCall: { kind: "execute", rawInput: { command: long } } });
   assert.ok(d.title.length <= 185);
   assert.ok(d.details.startsWith(long));
+});
+
+test("card: Cursor's request has only the title and an allowlist note", () => {
+  const call = {
+    toolCallId: "c1",
+    title: "`uname -s > uname.txt && cat uname.txt`",
+    kind: "execute",
+    content: [{ type: "content", content: { type: "text", text: "Not in allowlist: cat, uname" } }],
+  };
+  const c = card({ toolCall: call }, { cwd: "/w", origin: "Ops" });
+  assert.equal(c.title, "Run: uname -s > uname.txt && cat uname.txt");
+  assert.equal(c.details, "Not in allowlist: cat, uname\n\nIn /w\n\nWorking on a message in Ops");
+  // The input seen earlier in a tool_call_update wins over the title
+  const d = card({ toolCall: { ...call, rawInput: {} } }, { seen: { command: "uname -s > u.txt" } });
+  assert.equal(d.title, "Run: uname -s > u.txt");
+  assert.equal(card({ toolCall: { kind: "edit", title: "Edit `/w/a.txt`" } }).title, "Edit: /w/a.txt");
 });
 
 test("card: an edit, a fetch, an unknown kind", () => {
@@ -106,39 +122,71 @@ test("Answer keeps the text after the last tool call", () => {
   assert.equal(b.final(), "only"); // nothing after the tool: keep what there was
 });
 
-test("options: argv wins over env; copilot args after --", () => {
-  const o = options(["--account", "a1", "--ask-timeout=5", "--cwd", "/tmp", "--", "--model", "m"], {
+test("options: argv wins over env; harness options after --", () => {
+  const o = options(["--account", "a1", "--harness", "cursor", "--ask-timeout=5", "--cwd", "/tmp", "--", "--model", "m"], {
     ELFWHERE_ACCOUNT: "env",
     ELFWHERE_CLI: "/x/cli",
-    COPILOT_HOME: "/h",
+    CURSOR_CONFIG_DIR: "/h",
   });
   assert.equal(o.account, "a1");
   assert.equal(o.cli, "/x/cli");
   assert.equal(o.askTimeout, 10); // at least 10 s
   assert.equal(o.cwd, path.resolve("/tmp"));
-  assert.deepEqual(o.copilotArgs, ["--model", "m"]);
+  assert.deepEqual(o.agentArgs, ["--model", "m"]);
+  assert.deepEqual(o.command, ["agent", "--model", "m", "acp"]);
+  assert.equal(o.name, "Cursor");
   assert.equal(o.state, path.join("/h", "elfwhere", "a1.json"));
   assert.throws(() => options(["--nope"], {}), /unknown option/);
+  assert.throws(() => options(["--account", "a", "--harness", "nope"], {}), /unknown harness/);
+  assert.throws(() => options(["--account", "a"], {}), /--harness .* or --agent-cmd/);
+});
+
+test("options: Copilot's options go after --acp; its state in COPILOT_HOME", () => {
+  const o = options(["--account", "a1", "--harness=copilot", "--bin", "/opt/copilot", "--", "--allow-tool=shell(touch)"], { COPILOT_HOME: "/c" });
+  assert.deepEqual(o.command, ["/opt/copilot", "--acp", "--allow-tool=shell(touch)"]);
+  assert.deepEqual(o.meta, HARNESSES.copilot.meta);
+  assert.equal(o.state, path.join("/c", "elfwhere", "a1.json"));
+});
+
+test("options: any ACP server with --agent-cmd", () => {
+  const o = options(["--account", "a1", "--agent-cmd", "gemini  --experimental-acp", "--", "-m", "x"], {});
+  assert.deepEqual(o.command, ["gemini", "--experimental-acp", "-m", "x"]);
+  assert.equal(o.name, "gemini");
+  assert.equal(o.meta, undefined);
+  assert.match(o.state, /\.config\/elfwhere-acp\/a1\.json$/);
 });
 
 // ---- the bridge, end to end with stand-ins ----------------------------------
 
-function runBridge({ messages, askCode = 0, sessions = "", state }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "elfwhere-copilot-"));
+const FAKES = {
+  cursor: ["--harness", "cursor", "--bin", path.join(here, "..", "test-support", "fake-cursor.mjs")],
+  copilot: ["--harness", "copilot", "--bin", path.join(here, "..", "test-support", "fake-copilot.mjs")],
+  // Any ACP server, named by its command
+  custom: ["--agent-cmd", `${path.join(here, "..", "test-support", "fake-copilot.mjs")} --acp`],
+};
+
+function runBridge({ messages, askCode = 0, sessions = "", state, extra = [], harness = "cursor" }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "elfwhere-acp-"));
   const log = path.join(dir, "log.jsonl");
   const msgs = path.join(dir, "messages.jsonl");
   fs.writeFileSync(msgs, messages.map((m) => JSON.stringify(m)).join("\n") + "\n");
   if (state) fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify(state));
   const child = spawn(
     process.execPath,
-    [BRIDGE, "--account", "agent1", "--cli", path.join(here, "..", "test-support", "fake-cli.mjs"), "--copilot", path.join(here, "..", "test-support", "fake-copilot.mjs"), "--cwd", dir, "--state", path.join(dir, "state.json")],
+    [BRIDGE, "--account", "agent1", "--cli", path.join(here, "..", "test-support", "fake-cli.mjs"), ...FAKES[harness], "--cwd", dir, "--state", path.join(dir, "state.json"), ...extra],
     {
       env: { ...process.env, FAKE_LOG: log, FAKE_MESSAGES: msgs, FAKE_ASK_CODE: String(askCode), FAKE_SESSIONS: sessions },
       stdio: ["ignore", "ignore", "pipe"],
     }
   );
+  // Both stand-ins log as "cursor" or "copilot"; read either as .cursor
   const entries = () =>
-    fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+    fs.existsSync(log)
+      ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => {
+          const e = JSON.parse(l);
+          return e.copilot ? { ...e, cursor: e.copilot } : e;
+        })
+      : [];
   const until = async (pred, ms = 8000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -147,10 +195,12 @@ function runBridge({ messages, askCode = 0, sessions = "", state }) {
     }
     throw new Error("timed out; log:\n" + JSON.stringify(entries(), null, 1));
   };
-  const stop = () =>
+  const stop = (signal = "SIGTERM") =>
     new Promise((res) => {
-      child.on("close", res);
-      child.kill("SIGTERM");
+      if (child.exitCode !== null || child.signalCode !== null) return res();
+      // "exit", not "close": a process the bridge left behind keeps its pipes open
+      child.on("exit", res);
+      child.kill(signal);
     });
   return { dir, entries, until, stop };
 }
@@ -182,7 +232,7 @@ test("a call that needs approval sends a card; Allow runs it", async () => {
     const ask = cliCalls(log, "ask")[0].args.slice(2);
     assert.equal(ask[0], "ask");
     assert.equal(ask[1], "--title=Run: touch f");
-    assert.match(ask[2], /^--details=Make f\n\nIn .+\n\nWorking on a message in Ops$/);
+    assert.match(ask[2], /^--details=Not in allowlist: touch\n\nIn .+\n\nWorking on a message in Ops$/);
     assert.equal(ask[3], "--timeout=600");
     assert.equal(cliCalls(log, "send")[0].input, "Ran it.");
   } finally {
@@ -190,15 +240,35 @@ test("a call that needs approval sends a card; Allow runs it", async () => {
   }
 });
 
-test("Deny (exit 2) and no answer (exit 3) deny the call", async () => {
+test("Deny (exit 2) and no answer (exit 3) reject the call; the agent's own words are sent", async () => {
   for (const code of [2, 3]) {
     const b = runBridge({ messages: [msg("$m3", "touch f please")], askCode: code });
     try {
       const log = await b.until((l) => cliCalls(l, "send").length > 0);
-      assert.equal(cliCalls(log, "send")[0].input, refusal({ title: "Run: touch f", code }));
+      assert.equal(cliCalls(log, "send")[0].input, "The command was rejected, so f wasn't created.");
     } finally {
       await b.stop();
     }
+  }
+});
+
+test("a rejected call the agent says nothing about gets the bridge's note", async () => {
+  const b = runBridge({ messages: [msg("$m6", "touch f please, silent")], askCode: 2 });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length > 0);
+    assert.equal(cliCalls(log, "send")[0].input, refusal({ title: "Run: touch f", code: 2 }));
+  } finally {
+    await b.stop();
+  }
+});
+
+test("Cursor: options go before acp", async () => {
+  const b = runBridge({ messages: [msg("$m7", "What is 2+3?")], extra: ["--", "--model", "m1"] });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length > 0);
+    assert.deepEqual(log.find((e) => e.cursor?.argv).cursor.argv, ["--model", "m1", "acp"]);
+  } finally {
+    await b.stop();
   }
 });
 
@@ -206,9 +276,9 @@ test("a saved session is loaded again; its replayed history isn't sent", async (
   const b = runBridge({ messages: [msg("$m4", "What is 2+3?")], sessions: "old1", state: { "!room": "old1" } });
   try {
     const log = await b.until((l) => cliCalls(l, "send").length > 0);
-    const methods = log.filter((e) => e.copilot).map((e) => e.copilot.method);
+    const methods = log.filter((e) => e.cursor?.method).map((e) => e.cursor.method);
     assert.deepEqual(methods, ["initialize", "session/load", "session/prompt"]);
-    assert.equal(log.find((e) => e.copilot?.method === "session/prompt").copilot.params.sessionId, "old1");
+    assert.equal(log.find((e) => e.cursor?.method === "session/prompt").cursor.params.sessionId, "old1");
     assert.equal(cliCalls(log, "send")[0].input, "5");
   } finally {
     await b.stop();
@@ -219,7 +289,7 @@ test("a saved session that's gone is replaced by a new one", async () => {
   const b = runBridge({ messages: [msg("$m5", "What is 2+3?")], state: { "!room": "gone" } });
   try {
     const log = await b.until((l) => cliCalls(l, "send").length > 0);
-    const methods = log.filter((e) => e.copilot).map((e) => e.copilot.method);
+    const methods = log.filter((e) => e.cursor?.method).map((e) => e.cursor.method);
     assert.deepEqual(methods, ["initialize", "session/load", "session/new", "session/prompt"]);
     await b.until(() => JSON.parse(fs.readFileSync(path.join(b.dir, "state.json"), "utf8"))["!room"] !== "gone");
   } finally {
@@ -238,9 +308,9 @@ test("rooms get their own sessions; card answers and notices aren't prompts", as
   });
   try {
     const log = await b.until((l) => cliCalls(l, "send").length === 2);
-    const prompts = log.filter((e) => e.copilot?.method === "session/prompt");
+    const prompts = log.filter((e) => e.cursor?.method === "session/prompt");
     assert.equal(prompts.length, 2);
-    assert.notEqual(prompts[0].copilot.params.sessionId, prompts[1].copilot.params.sessionId);
+    assert.notEqual(prompts[0].cursor.params.sessionId, prompts[1].cursor.params.sessionId);
     assert.deepEqual(cliCalls(log, "send").map((e) => e.args[4]).sort(), ["--thread=$a1", "--thread=$b1"]);
   } finally {
     await b.stop();
@@ -253,13 +323,95 @@ test("messages that come during a turn go into the next turn together", async ()
   });
   try {
     const log = await b.until((l) => cliCalls(l, "send").length === 2);
-    const prompts = log.filter((e) => e.copilot?.method === "session/prompt").map((e) => e.copilot.params.prompt[0].text);
+    const prompts = log.filter((e) => e.cursor?.method === "session/prompt").map((e) => e.cursor.params.prompt[0].text);
     assert.equal(prompts.length, 2);
     assert.match(prompts[1], /\$q2[\s\S]*\$q3/);
     assert.equal(cliCalls(log, "send")[1].args[4], "--thread=$q3");
   } finally {
     await b.stop();
   }
+});
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("kill -9 of the bridge leaves no harness running (Cursor's ignores closed input)", { skip: process.platform === "win32" }, async () => {
+  const b = runBridge({ messages: [msg("$k1", "What is 2+3?")] });
+  const log = await b.until((l) => cliCalls(l, "send").length > 0);
+  const pid = log.find((e) => e.cursor?.pid).cursor.pid;
+  assert.ok(alive(pid));
+  await b.stop("SIGKILL");
+  const end = Date.now() + 5000;
+  while (alive(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+  const left = alive(pid);
+  if (left) process.kill(pid, "SIGKILL");
+  assert.equal(left, false, "agent acp outlived the bridge");
+});
+
+// ---- Copilot (copilot --acp) and any ACP server -----------------------------
+
+test("Copilot: options after --acp, its _meta at initialize, a plain answer", async () => {
+  const b = runBridge({ messages: [msg("$c1", "What is 2+3?")], harness: "copilot", extra: ["--", "--allow-tool=x"] });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length > 0);
+    assert.deepEqual(log.find((e) => e.cursor?.argv).cursor.argv, ["--acp", "--allow-tool=x"]);
+    const init = log.find((e) => e.cursor?.method === "initialize").cursor.params;
+    assert.deepEqual(init.clientCapabilities._meta, { "github.com/copilot": { interactive: false } });
+    assert.equal(cliCalls(log, "send")[0].input, "5");
+  } finally {
+    await b.stop();
+  }
+});
+
+test("Copilot: Allow runs the call; the card has its description", async () => {
+  const b = runBridge({ messages: [msg("$c2", "touch f please")], harness: "copilot", askCode: 0 });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length > 0);
+    const ask = cliCalls(log, "ask")[0].args.slice(2);
+    assert.equal(ask[1], "--title=Run: touch f");
+    assert.match(ask[2], /^--details=Make f\n\nIn .+\n\nWorking on a message in Ops$/);
+    assert.equal(cliCalls(log, "send")[0].input, "Ran it.");
+  } finally {
+    await b.stop();
+  }
+});
+
+test("Copilot: a rejected call ends its turn; the bridge says why", async () => {
+  for (const code of [2, 3]) {
+    const b = runBridge({ messages: [msg("$c3", "touch f please")], harness: "copilot", askCode: code });
+    try {
+      const log = await b.until((l) => cliCalls(l, "send").length > 0);
+      assert.equal(cliCalls(log, "send")[0].input, refusal({ title: "Run: touch f", code }));
+    } finally {
+      await b.stop();
+    }
+  }
+});
+
+test("--agent-cmd runs any ACP server, with no harness _meta", async () => {
+  const b = runBridge({ messages: [msg("$g1", "What is 2+3?")], harness: "custom" });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length > 0);
+    assert.deepEqual(log.find((e) => e.cursor?.argv).cursor.argv, ["--acp"]);
+    assert.equal(log.find((e) => e.cursor?.method === "initialize").cursor.params.clientCapabilities._meta, undefined);
+    assert.equal(cliCalls(log, "send")[0].input, "5");
+  } finally {
+    await b.stop();
+  }
+});
+
+test("without a harness it says so and exits 64", async () => {
+  const child = spawn(process.execPath, [BRIDGE, "--account", "a1"], { env: { ...process.env, ELFWHERE_HARNESS: "", ELFWHERE_AGENT_CMD: "" }, stdio: ["ignore", "ignore", "pipe"] });
+  let err = "";
+  child.stderr.on("data", (d) => (err += d));
+  assert.equal(await new Promise((r) => child.on("close", r)), 64);
+  assert.match(err, /--harness/);
 });
 
 test("without an account it says so and exits 64", async () => {

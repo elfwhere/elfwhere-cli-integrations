@@ -1,6 +1,6 @@
 # Cursor CLI
 
-Status: works (messages, approvals, status; check passed). One small bridge fills all three seams by running Cursor CLI as an [Agent Client Protocol](https://agentclientprotocol.com) server (`agent acp`). Built and tested December 2026.
+Status: works (messages, approvals, status; check passed). The shared [ACP bridge](../acp-bridge/) fills all three seams by running Cursor CLI as an [Agent Client Protocol](https://agentclientprotocol.com) server (`agent acp`). Built and tested December 2026.
 
 - **Tested with:** Cursor CLI 2026.12.04-3564be9 (`agent acp`), signed in with a free Cursor account, model Auto, elfwhere-cli 1.11.0, Node.js 24, macOS.
 
@@ -10,7 +10,7 @@ Status: works (messages, approvals, status; check passed). One small bridge fill
 | Approvals | Every permission Cursor asks for (`session/request_permission`: shell commands outside its allowlist) becomes an `elfwhere-cli --as NAME ask` card on the owner's phone. Allow runs the call once; Deny or no answer rejects it, and the agent says so in the thread. |
 | Status | `working` in the message's room while its turn runs (renewed while tools run), `done` when it ends. |
 
-The bridge is [elfwhere-cursor](elfwhere-cursor/): one file, `elfwhere-cursor.mjs`, no dependencies; commands run as argument lists, never through a shell. Tests: `npm test` in that folder (23, with stand-ins for Cursor and elfwhere-cli; no Cursor, model or Elfwhere needed). It is an adapted copy of the [GitHub Copilot CLI bridge](../copilot-cli/), so each recipe stays one file to copy and can follow its own harness.
+The bridge is [elfwhere-acp](../acp-bridge/elfwhere-acp/) (`--harness cursor`), shared with the GitHub Copilot CLI recipe: one file, `elfwhere-acp.mjs`, no dependencies; commands run as argument lists, never through a shell. Tests: `npm test` in that folder (stand-ins for Cursor, Copilot and elfwhere-cli; no Cursor, model or Elfwhere needed).
 
 **Why ACP and not hooks.** Cursor CLI has hooks (`~/.cursor/hooks.json` or `<project>/.cursor/hooks.json`) whose `beforeShellExecution` and `preToolUse` can answer `allow`, `deny` or `ask`. But a hook runs before every command, and Cursor's own allowlist decides which ones need a person; a hook would have to repeat that logic or send a card for every command. Over ACP, Cursor asks the client exactly when it would ask a person, so only those calls become cards. (Its `stop` hook also didn't fire in `agent -p`.)
 
@@ -35,24 +35,24 @@ agent login
 
 ```bash
 git clone https://github.com/elfwhere/elfwhere-cli-integrations.git
-mkdir -p ~/.cursor/elfwhere
-cp elfwhere-cli-integrations/recipes/cursor-cli/elfwhere-cursor/elfwhere-cursor.mjs ~/.cursor/elfwhere/
+mkdir -p ~/.elfwhere-acp
+cp elfwhere-cli-integrations/recipes/acp-bridge/elfwhere-acp/elfwhere-acp.mjs ~/.elfwhere-acp/
 ```
 
-Read `elfwhere-cursor.mjs` before running it (about 530 lines). It needs Node.js 20 or later.
+Read `elfwhere-acp.mjs` before running it (about 590 lines). It needs Node.js 20 or later.
 
 ## Run
 
 In the project folder the agent works in:
 
 ```bash
-node ~/.cursor/elfwhere/elfwhere-cursor.mjs --account NAME
+node ~/.elfwhere-acp/elfwhere-acp.mjs --account NAME --harness cursor
 ```
 
 Keep it running (a terminal, `tmux`, or a launchd/systemd service). Anything after `--` goes to `agent` before `acp`, for example a model:
 
 ```bash
-node ~/.cursor/elfwhere/elfwhere-cursor.mjs --account NAME -- --model composer-2.5
+node ~/.elfwhere-acp/elfwhere-acp.mjs --account NAME --harness cursor -- --model composer-2.5
 ```
 
 Note that Cursor saves `--model` as its default model for every later `agent` run (tested: `~/.cursor/cli-config.json` changed); choose the model in Cursor (`/model`) if you'd rather not.
@@ -67,15 +67,7 @@ Note that Cursor saves `--model` as its default model for every later `agent` ru
 
 Tested: with `Shell(cat)` allowed in the project, `cat uname.txt` ran with no card.
 
-| Option | Environment | Default | |
-|---|---|---|---|
-| `--account` | `ELFWHERE_ACCOUNT` | (required) | The agent's account, from `elfwhere-cli accounts` |
-| `--cwd` | | the current folder | The folder Cursor works in |
-| `--ask-timeout` | `ELFWHERE_ASK_TIMEOUT` | `600` | Seconds a card waits; then the call is rejected |
-| `--listen` | `ELFWHERE_LISTEN` | (the CLI's default, `timeline`) | `mentions` or `all` for group rooms (`elfwhere-cli help listen`) |
-| `--cli` | `ELFWHERE_CLI` | `elfwhere-cli` | Its full path if it isn't on the PATH |
-| `--agent` | `ELFWHERE_CURSOR` | `agent` | Cursor CLI's full path if it isn't on the PATH |
-| `--state` | `ELFWHERE_STATE` | `~/.cursor/elfwhere/NAME.json` | Which Cursor session each room uses |
+All options (`--cwd`, `--ask-timeout`, `--listen`, `--cli`, `--bin` for Cursor CLI's path, `--state`, by default `~/.cursor/elfwhere/NAME.json`) are in the [ACP bridge's README](../acp-bridge/#run).
 
 It stops `listen` and `agent acp` when it stops, also when it's killed (`kill -9` tested). Both run under a small `/bin/sh` watchdog, since `agent acp` doesn't exit when its input closes.
 
@@ -98,7 +90,7 @@ It stops `listen` and `agent acp` when it stops, also when it's killed (`kill -9
 
 ## Check
 
-With the bridge running, the owner replying in the check's thread and answering the card, 2026-12-05:
+With the shared bridge running (`--harness cursor`), the owner replying in the check's thread and answering the card, 2026-12-05:
 
 ```
 PASS  connector: running as @<agent>
@@ -108,8 +100,10 @@ PASS  message: reply from @<owner> arrived ($<event>)
       Approval card sent; answer it (Allow or Deny)…
 PASS  approval: answered: allow
 
-All checks passed for <agent> (elfwhere-cli 1.11.0, 2026-12-05T11:37:22.698Z). Attach this to an integration recipe.
+All checks passed for <agent> (elfwhere-cli 1.11.0, 2026-12-05T11:48:50.562Z). Attach this to an integration recipe.
 ```
+
+With the shared bridge, `uname -m > arch.txt` was allowed on its card and the answer said the file contains `arm64`, and `kill -9` left no `agent acp` or `listen`. The same check had passed with this recipe's first bridge, a Cursor-only copy (2026-12-05T11:37:22Z), and the tests below were run with it; the shared bridge is that copy with the Copilot preset added.
 
 The agent also woke on the owner's reply in the check's thread and answered there ("Got it — thanks for the reply."). The check sends its own card; the bridge's cards were tested apart, through the agent:
 

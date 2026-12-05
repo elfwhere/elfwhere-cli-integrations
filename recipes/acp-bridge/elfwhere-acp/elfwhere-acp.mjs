@@ -1,23 +1,26 @@
 #!/usr/bin/env node
-// Elfwhere for GitHub Copilot CLI: connects a Copilot CLI agent to Elfwhere
-// through elfwhere-cli, filling the three seams of `elfwhere-cli help integrate`.
-// It runs `copilot --acp` (Copilot's Agent Client Protocol server) and talks
-// to it over stdio:
+// Elfwhere for ACP harnesses: connects an agent harness that speaks the Agent
+// Client Protocol (GitHub Copilot CLI `copilot --acp`, Cursor CLI
+// `agent acp`, or any other ACP server) to Elfwhere through elfwhere-cli,
+// filling the three seams of `elfwhere-cli help integrate`. It runs the
+// harness as an ACP server and talks to it over stdio:
 //
 //   1. Messages: `elfwhere-cli --as NAME listen --json` runs alongside; each
-//      message becomes a prompt in that room's Copilot session (one session
+//      message becomes a prompt in that room's harness session (one session
 //      per room, kept across restarts), so the agent wakes on every message
 //      and keeps the conversation. When the prompt ends, the agent's last
 //      answer goes into the message's thread (`send --thread`). Messages
 //      that come while a turn runs go into the next turn together.
-//   2. Approvals: every `session/request_permission` Copilot sends (only for
-//      calls it would ask a person about; read-only commands don't ask)
-//      becomes an `elfwhere-cli --as NAME ask` card on the owner's phone.
-//      Exit 0 allows the call once; 2 (denied) and 3 (no answer) deny it.
+//   2. Approvals: every `session/request_permission` the harness sends (it
+//      sends one only for calls it would ask a person about) becomes an
+//      `elfwhere-cli --as NAME ask` card on the owner's phone. Exit 0 allows
+//      the call once; 2 (denied) and 3 (no answer) reject it.
 //   3. Status: working in the message's room while its turn runs (renewed
 //      as tools run), done when it ends.
 //
-// Usage: node elfwhere-copilot.mjs --account NAME [options] [-- copilot args]
+// Usage: node elfwhere-acp.mjs --account NAME --harness copilot|cursor
+//          [options] [-- harness options]
+//        node elfwhere-acp.mjs --account NAME --agent-cmd "my-agent --acp" …
 // Commands run as argument lists, never through a shell. No dependencies.
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -34,9 +37,11 @@ const REPLY_MAX = 30_000;
 
 // $1 is the bridge's pid, the rest the command, passed as arguments (never
 // put into the script): run it, and end it when the bridge or this script
-// ends, so a killed bridge leaves no `listen` marking messages read.
+// ends, so a killed bridge leaves no `listen` marking messages read and no
+// harness (Cursor's `agent acp` doesn't exit when its input closes). The command keeps
+// this script's input (fd 3): a background job would get /dev/null.
 export const WATCHDOG = [
-  'p=$1; shift; "$@" & c=$!',
+  'p=$1; shift; exec 3<&0; "$@" <&3 3<&- & c=$!',
   'trap \'kill "$c" 2>/dev/null\' EXIT HUP INT TERM',
   'while kill -0 "$p" 2>/dev/null && kill -0 "$c" 2>/dev/null; do sleep 1; done',
   'kill -0 "$p" 2>/dev/null || kill "$c" 2>/dev/null',
@@ -47,7 +52,7 @@ export const PREAMBLE = [
   "[Elfwhere] You are connected to Elfwhere, a messenger for people and their AI agents.",
   "The text below comes from Elfwhere messages (each with its sender and room).",
   "Your final answer of this turn is posted as your reply in the message's thread:",
-  "write it for the person, short and plain. Markdown works.",
+  "write it for the person, short and plain, in the language of their message. Markdown works.",
   "Some tool calls need the owner's approval on their phone; if one is denied, say so and don't retry it another way.",
 ].join(" ");
 
@@ -68,20 +73,39 @@ const VERBS = {
   search: "Search",
 };
 
-/** The card for an ACP session/request_permission: { title, details } */
-export function card(params, { cwd, origin } = {}) {
+/** Cursor's text items in a tool call ("Not in allowlist: cat, uname") */
+function notes(content) {
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((c) => (c?.type === "content" && c.content?.type === "text" ? c.content.text : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * The card for an ACP session/request_permission: { title, details }.
+ * Cursor sends the call's input (`rawInput`) in an earlier tool_call_update,
+ * not in the request; `seen` is that input, when the bridge saw it.
+ */
+export function card(params, { cwd, origin, seen } = {}) {
   const call = params?.toolCall ?? {};
-  const raw = call.rawInput && typeof call.rawInput === "object" ? call.rawInput : {};
+  const has = (x) => x && typeof x === "object" && Object.keys(x).length > 0;
+  const raw = has(call.rawInput) ? call.rawInput : has(seen) ? seen : {};
+  // Without the input, the title is the call: "`uname -s`" or "Edit `/a/b`"
+  const titled = String(call.title ?? "")
+    .replace(/^(Edit|Read|Delete|Fetch) (?=`)/, "")
+    .replace(/^`([\s\S]*)`$/, "$1");
   const target =
     (typeof raw.command === "string" && raw.command) ||
     (typeof raw.path === "string" && raw.path) ||
     (typeof raw.url === "string" && raw.url) ||
-    String(call.title ?? "");
+    titled;
   const verb = VERBS[call.kind] ?? "Use a tool";
   const title = `${verb}: ${oneLine(target || call.title || "a tool", TITLE_MAX)}`;
   const details = [
     target.length > TITLE_MAX || target.includes("\n") ? target.slice(0, DETAILS_MAX) : "",
     typeof raw.description === "string" ? raw.description : "",
+    oneLine(notes(call.content), 300),
     cwd ? `In ${cwd}` : "",
     origin ? `Working on a message in ${origin}` : "",
   ]
@@ -102,8 +126,8 @@ export function outcome(code, options = []) {
 }
 
 /**
- * The reply when the owner refused a call: Copilot ends the whole turn on a
- * rejected call (as its own "No" does), so the agent can't say it itself.
+ * The reply when the owner refused a call and the agent wrote nothing after
+ * it (Cursor usually goes on and says so itself; this is the fallback).
  */
 export function refusal({ title, code }) {
   const what = title.replace(/^[^:]+: /, "");
@@ -169,22 +193,50 @@ export class Answer {
   }
 }
 
+/**
+ * Known harnesses: the ACP command, where harness options go, what to tell
+ * it at initialize, and where to keep which session each room uses.
+ */
+export const HARNESSES = {
+  copilot: {
+    name: "Copilot",
+    command: ["copilot", "--acp"],
+    // copilot --acp [options]
+    argv: (bin, extra) => [bin, "--acp", ...extra],
+    // No person at a keyboard: Copilot treats this as automation, and still
+    // asks the client (the phone) before calls that need it.
+    meta: { "github.com/copilot": { interactive: false } },
+    home: (env) => env.COPILOT_HOME || path.join(os.homedir(), ".copilot"),
+  },
+  cursor: {
+    name: "Cursor",
+    command: ["agent", "acp"],
+    // Cursor's options go before the subcommand: agent [options] acp
+    argv: (bin, extra) => [bin, ...extra, "acp"],
+    home: (env) => env.CURSOR_CONFIG_DIR || path.join(os.homedir(), ".cursor"),
+  },
+};
+
 /** Options from argv and the environment; argv wins */
 export function options(argv, env = process.env) {
   const o = {
     account: env.ELFWHERE_ACCOUNT ?? "",
     cli: env.ELFWHERE_CLI ?? "elfwhere-cli",
-    copilot: env.ELFWHERE_COPILOT ?? "copilot",
+    harness: env.ELFWHERE_HARNESS ?? "",
+    agentCmd: env.ELFWHERE_AGENT_CMD ?? "",
+    bin: env.ELFWHERE_HARNESS_BIN ?? "",
     cwd: process.cwd(),
     askTimeout: Number(env.ELFWHERE_ASK_TIMEOUT ?? 600),
     listen: env.ELFWHERE_LISTEN ?? "",
     state: env.ELFWHERE_STATE ?? "",
-    copilotArgs: [],
+    agentArgs: [],
   };
   const keys = {
     "--account": "account",
     "--cli": "cli",
-    "--copilot": "copilot",
+    "--harness": "harness",
+    "--agent-cmd": "agentCmd",
+    "--bin": "bin",
     "--cwd": "cwd",
     "--ask-timeout": "askTimeout",
     "--listen": "listen",
@@ -193,7 +245,7 @@ export function options(argv, env = process.env) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
-      o.copilotArgs = argv.slice(i + 1);
+      o.agentArgs = argv.slice(i + 1);
       break;
     }
     const [k, v] = a.includes("=") ? [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)] : [a, undefined];
@@ -202,9 +254,25 @@ export function options(argv, env = process.env) {
   }
   o.askTimeout = Math.max(Number(o.askTimeout) || 600, 10);
   o.cwd = path.resolve(o.cwd);
+  const preset = HARNESSES[o.harness];
+  if (o.harness && !preset)
+    throw new Error(`unknown harness ${o.harness} (${Object.keys(HARNESSES).join(", ")}, or --agent-cmd)`);
+  if (o.agentCmd) {
+    // Any ACP server: the command, split on spaces; harness options after it
+    const [bin, ...rest] = o.agentCmd.trim().split(/\s+/);
+    o.name = preset?.name ?? path.basename(bin);
+    o.command = [o.bin || bin, ...rest, ...o.agentArgs];
+    o.meta = preset?.meta;
+  } else if (preset) {
+    o.name = preset.name;
+    o.command = preset.argv(o.bin || preset.command[0], o.agentArgs);
+    o.meta = preset.meta;
+  } else if (o.account) {
+    throw new Error("set --harness (copilot or cursor) or --agent-cmd (the harness's ACP command)");
+  }
   if (!o.state) {
-    const home = env.COPILOT_HOME || path.join(os.homedir(), ".copilot");
-    o.state = path.join(home, "elfwhere", `${o.account}.json`);
+    const dir = preset ? path.join(preset.home(env), "elfwhere") : path.join(os.homedir(), ".config", "elfwhere-acp");
+    o.state = path.join(dir, `${o.account}.json`);
   }
   return o;
 }
@@ -241,7 +309,7 @@ export class Acp {
       } else onNotification(m.method, m.params ?? {});
     });
     child.on("close", () => {
-      for (const p of this.pending.values()) p.reject(new Error("copilot exited"));
+      for (const p of this.pending.values()) p.reject(new Error("the harness exited"));
       this.pending.clear();
     });
   }
@@ -261,6 +329,7 @@ export class Acp {
 
 export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } = {}) {
   if (!o.account) throw new Error("set --account (or ELFWHERE_ACCOUNT) to the agent's elfwhere-cli account");
+  if (!o.command) throw new Error("set --harness (copilot or cursor) or --agent-cmd (the harness's ACP command)");
   let stopping = false;
 
   /** Runs elfwhere-cli; resolves with { code, out, err }; .child is the process */
@@ -306,26 +375,34 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
     return rooms.get(id);
   };
 
-  // ---- copilot --acp ----
+  // ---- the harness's ACP server ----
   let acp = null;
   let ready = null; // Promise<Acp>
   const asking = new Set();
+  // Cursor sends a call's input only in a tool_call update, not in its
+  // permission request: toolCallId → rawInput
+  const inputs = new Map();
 
-  const startCopilot = () => {
-    const child = spawn(o.copilot, ["--acp", ...o.copilotArgs], {
+  const startHarness = () => {
+    const argv = o.command;
+    const [cmd, cmdArgs] =
+      process.platform !== "win32"
+        ? ["/bin/sh", ["-c", WATCHDOG, "elfwhere-watchdog", String(process.pid), ...argv]]
+        : [argv[0], argv.slice(1)];
+    const child = spawn(cmd, cmdArgs, {
       cwd: o.cwd,
       stdio: ["pipe", "pipe", "inherit"],
       env: { ...process.env, ELFWHERE_ACCOUNT: o.account },
     });
     const conn = new Acp(child, { onNotification, onRequest, log });
-    child.on("error", (e) => log("couldn't start copilot:", String(e)));
+    child.on("error", (e) => log("`couldn't start ${o.name}:`", String(e)));
     child.on("close", (code) => {
       if (acp === conn) {
         acp = null;
         ready = null;
       }
       for (const r of rooms.values()) r.loaded = false;
-      if (!stopping) log(`copilot exited (${code}); it starts again with the next message`);
+      if (!stopping) log(`${o.name} exited (${code}); it starts again with the next message`);
     });
     acp = conn;
     return conn
@@ -334,18 +411,22 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
-          // No person at a keyboard: Copilot treats this as automation, and
-          // still asks the client (the phone) before calls that need it.
-          _meta: { "github.com/copilot": { interactive: false } },
+          ...(o.meta ? { _meta: o.meta } : {}),
         },
-        clientInfo: { name: "elfwhere-copilot", version: "1.0.0" },
+        clientInfo: { name: "elfwhere-acp", version: "1.0.0" },
       })
       .then(() => conn);
   };
-  const copilot = () => (ready ??= startCopilot().catch((e) => ((ready = null), Promise.reject(e))));
+  const harness = () => (ready ??= startHarness().catch((e) => ((ready = null), Promise.reject(e))));
 
   function onNotification(method, params) {
     if (method !== "session/update") return;
+    const u = params.update;
+    if (u?.toolCallId && (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update")) {
+      if (u.rawInput && typeof u.rawInput === "object" && Object.keys(u.rawInput).length)
+        inputs.set(u.toolCallId, u.rawInput);
+      if (u.status === "completed" || u.status === "failed") inputs.delete(u.toolCallId);
+    }
     const roomId = sessionRoom.get(params.sessionId);
     if (!roomId) return;
     const r = room(roomId);
@@ -365,7 +446,8 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
     }
     const roomId = sessionRoom.get(params.sessionId);
     const origin = roomId ? room(roomId).name || roomId : "";
-    const { title, details } = card(params, { cwd: o.cwd, origin });
+    const seen = inputs.get(params.toolCall?.toolCallId);
+    const { title, details } = card(params, { cwd: o.cwd, origin, seen });
     // --opt=value, so text starting with "-" isn't read as an option
     const proc = run(["ask", `--title=${title}`, `--details=${details}`, `--timeout=${o.askTimeout}`], { watch: true });
     asking.add(proc.child);
@@ -377,7 +459,7 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
   }
 
   const ensureSession = async (roomId, r) => {
-    const conn = await copilot();
+    const conn = await harness();
     if (r.sessionId && r.loaded) return r.sessionId;
     if (r.sessionId) {
       sessionRoom.set(r.sessionId, roomId);
@@ -411,14 +493,17 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
       r.renewed = Date.now();
       const sessionId = await ensureSession(roomId, r);
       r.answer = new Answer();
-      const res = await (await copilot()).request("session/prompt", {
+      const res = await (await harness()).request("session/prompt", {
         sessionId,
         prompt: [{ type: "text", text: promptText(batch) }],
       });
       reply = r.answer.final();
+      // Text written before the rejected call ("I'll run it") isn't an answer
+      const stale = r.answer.afterTool;
       if (res?.stopReason && res.stopReason !== "end_turn") log(`turn ended: ${res.stopReason}`);
-      // Copilot's own note for a rejected call is "Info: Operation cancelled by user"
-      if (r.refused && (res?.stopReason === "cancelled" || !reply || /^Info: /.test(reply)))
+      // Copilot ends the turn on a rejected call with "Info: Operation
+      // cancelled by user"; Cursor goes on and usually says so itself
+      if (r.refused && (res?.stopReason === "cancelled" || !reply || stale || /^Info: /.test(reply)))
         reply = refusal(r.refused);
       if (!reply && res?.stopReason && res.stopReason !== "end_turn")
         reply = `Sorry, I couldn't finish that (${res.stopReason}).`;
@@ -474,8 +559,8 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
 
   return {
     start: () => {
-      log(`listening as ${o.account}; Copilot works in ${o.cwd}`);
-      copilot().catch((e) => log("copilot didn't start:", String(e.message ?? e)));
+      log(`listening as ${o.account}; ${o.name} works in ${o.cwd}`);
+      harness().catch((e) => log(`${o.name} didn't start:`, String(e.message ?? e)));
       return listen();
     },
     stop,
@@ -489,7 +574,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(proces
   try {
     b = bridge(options(process.argv.slice(2)));
   } catch (e) {
-    console.error(`elfwhere-copilot: ${e.message}`);
+    console.error(`elfwhere-acp: ${e.message}`);
     process.exit(64);
   }
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"])

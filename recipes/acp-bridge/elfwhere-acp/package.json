@@ -1,0 +1,10 @@
+{
+  "name": "elfwhere-acp",
+  "version": "1.0.0",
+  "description": "Connects ACP agent harnesses (GitHub Copilot CLI, Cursor CLI, any ACP server) to Elfwhere through elfwhere-cli: messages, phone approvals and status.",
+  "type": "module",
+  "bin": { "elfwhere-acp": "elfwhere-acp.mjs" },
+  "scripts": { "test": "node --test" },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}

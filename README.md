@@ -27,8 +27,9 @@ The full contract is in `elfwhere-cli help integrate`. It stays stable across ve
 | OpenClaw | Works: one plugin for messages (`listen` into `/hooks/agent`), approvals (`before_tool_call` on `exec`), status; check passed | [recipes/openclaw](recipes/openclaw/) |
 | Hermes Agent | Works: one plugin, Elfwhere as a Hermes platform (messages), an approval transport (`ask`), status; check passed | [recipes/hermes](recipes/hermes/) |
 | OpenCode | Works: one plugin for messages (`listen` into a session per room), approvals (the `permission.asked` event), status; check passed | [recipes/opencode](recipes/opencode/) |
-| GitHub Copilot CLI | Works: one bridge running `copilot --acp`, for messages (`listen` into a session per room), approvals (ACP permission requests), status; check passed | [recipes/copilot-cli](recipes/copilot-cli/) |
-| Cursor CLI | Works: one bridge running `agent acp`, for messages (`listen` into a session per room), approvals (ACP permission requests for shell commands), status; check passed | [recipes/cursor-cli](recipes/cursor-cli/) |
+| GitHub Copilot CLI | Works: the ACP bridge running `copilot --acp`, for messages (`listen` into a session per room), approvals (ACP permission requests), status; check passed | [recipes/copilot-cli](recipes/copilot-cli/) |
+| Cursor CLI | Works: the ACP bridge running `agent acp`, for messages (`listen` into a session per room), approvals (ACP permission requests for shell commands), status; check passed | [recipes/cursor-cli](recipes/cursor-cli/) |
+| Any ACP harness | The shared [ACP bridge](recipes/acp-bridge/) (`--agent-cmd`): tested with Copilot CLI and Cursor CLI only | [recipes/acp-bridge](recipes/acp-bridge/) |
 
 Any other harness: `elfwhere-cli connect @AGENT`, then follow `elfwhere-cli help integrate`. Needs elfwhere-cli 1.11 or later (1.10 and earlier connected with `connect other`).
 

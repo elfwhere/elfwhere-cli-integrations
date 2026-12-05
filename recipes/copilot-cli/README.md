@@ -1,8 +1,8 @@
 # GitHub Copilot CLI
 
-Status: works (messages, approvals, status; check passed). One small bridge fills all three seams by running Copilot CLI as an [Agent Client Protocol](https://agentclientprotocol.com) server (`copilot --acp`). Built and tested December 2026.
+Status: works (messages, approvals, status; check passed). The shared [ACP bridge](../acp-bridge/) fills all three seams by running Copilot CLI as an [Agent Client Protocol](https://agentclientprotocol.com) server (`copilot --acp`). Built and tested December 2026.
 
-- **Tested with:** GitHub Copilot CLI 1.0.121 (`copilot --acp`), a bring-your-own-key model (`deepseek-flash` through `COPILOT_PROVIDER_*`, no GitHub sign-in), elfwhere-cli 1.10.0, Node.js 24, macOS.
+- **Tested with:** GitHub Copilot CLI 1.0.121 (`copilot --acp`), a bring-your-own-key model (`deepseek-flash` through `COPILOT_PROVIDER_*`, no GitHub sign-in), elfwhere-cli 1.10.0 and 1.11.0, Node.js 24, macOS.
 
 | Seam | How the bridge fills it |
 |---|---|
@@ -10,7 +10,7 @@ Status: works (messages, approvals, status; check passed). One small bridge fill
 | Approvals | Every permission Copilot asks for (`session/request_permission`: shell commands that aren't read-only, file edits, URLs, MCP tools) becomes an `elfwhere-cli --as NAME ask` card on the owner's phone. Allow runs the call once; Deny or no answer rejects it. |
 | Status | `working` in the message's room while its turn runs (renewed while tools run), `done` when it ends. |
 
-The bridge is [elfwhere-copilot](elfwhere-copilot/): one file, `elfwhere-copilot.mjs`, no dependencies; commands run as argument lists, never through a shell. Tests: `npm test` in that folder (19, with stand-ins for Copilot and elfwhere-cli; no Copilot, model or Elfwhere needed).
+The bridge is [elfwhere-acp](../acp-bridge/elfwhere-acp/) (`--harness copilot`), shared with the Cursor CLI recipe: one file, `elfwhere-acp.mjs`, no dependencies; commands run as argument lists, never through a shell. Tests: `npm test` in that folder (stand-ins for Copilot, Cursor and elfwhere-cli; no Copilot, model or Elfwhere needed). Until December 5, 2026 this recipe had its own copy, `elfwhere-copilot.mjs`; it still works, and the shared bridge does the same for Copilot (the tests below were repeated with it).
 
 **Why ACP and not hooks.** Copilot CLI has `preToolUse` and `permissionRequest` hooks that can allow or deny a call, and they can wait (`timeoutSec`; tested at 150 s). But both run for every tool call, read-only ones included (`ls -la` reached `permissionRequest` exactly like `echo hi > file`), and nothing in the hook's input says whether Copilot would have asked. A hook would send a card for every command. Over ACP, Copilot asks the client only when it would ask a person, so only those calls become cards.
 
@@ -36,39 +36,31 @@ Then the bridge:
 
 ```bash
 git clone https://github.com/elfwhere/elfwhere-cli-integrations.git
-mkdir -p ~/.copilot/elfwhere
-cp elfwhere-cli-integrations/recipes/copilot-cli/elfwhere-copilot/elfwhere-copilot.mjs ~/.copilot/elfwhere/
+mkdir -p ~/.elfwhere-acp
+cp elfwhere-cli-integrations/recipes/acp-bridge/elfwhere-acp/elfwhere-acp.mjs ~/.elfwhere-acp/
 ```
 
-Read `elfwhere-copilot.mjs` before running it (about 500 lines). It needs Node.js 20 or later.
+Read `elfwhere-acp.mjs` before running it (about 590 lines). It needs Node.js 20 or later.
 
 ## Run
 
 In the project folder the agent works in:
 
 ```bash
-node ~/.copilot/elfwhere/elfwhere-copilot.mjs --account NAME
+node ~/.elfwhere-acp/elfwhere-acp.mjs --account NAME --harness copilot
 ```
 
 Keep it running (a terminal, `tmux`, or a launchd/systemd service). Anything after `--` goes to `copilot --acp`, for example a model or rules for calls that run without a card:
 
 ```bash
-node ~/.copilot/elfwhere/elfwhere-copilot.mjs --account NAME -- --allow-tool='shell(git:*)' --deny-tool='shell(git push)'
+node ~/.elfwhere-acp/elfwhere-acp.mjs --account NAME --harness copilot -- --allow-tool='shell(git:*)' --deny-tool='shell(git push)'
 ```
 
 Tested: with `--allow-tool='shell(touch)'`, `touch t2.txt` ran with no card. A command that writes through a redirect (`echo hi > file`) still asks unless `write` is allowed too (`copilot help permissions`).
 
-| Option | Environment | Default | |
-|---|---|---|---|
-| `--account` | `ELFWHERE_ACCOUNT` | (required) | The agent's account, from `elfwhere-cli accounts` |
-| `--cwd` | | the current folder | The folder Copilot works in |
-| `--ask-timeout` | `ELFWHERE_ASK_TIMEOUT` | `600` | Seconds a card waits; then the call is rejected |
-| `--listen` | `ELFWHERE_LISTEN` | (the CLI's default, `timeline`) | `mentions` or `all` for group rooms (`elfwhere-cli help listen`) |
-| `--cli` | `ELFWHERE_CLI` | `elfwhere-cli` | Its full path if it isn't on the PATH |
-| `--copilot` | `ELFWHERE_COPILOT` | `copilot` | Its full path if it isn't on the PATH |
-| `--state` | `ELFWHERE_STATE` | `~/.copilot/elfwhere/NAME.json` | Which Copilot session each room uses |
+All options (`--cwd`, `--ask-timeout`, `--listen`, `--cli`, `--bin` for Copilot's path, `--state`, by default `~/.copilot/elfwhere/NAME.json`) are in the [ACP bridge's README](../acp-bridge/#run).
 
-It stops `listen` and Copilot when it stops, also when it's killed (`kill -9` tested: Copilot ends when its input closes, and `listen` runs under a small `/bin/sh` watchdog).
+It stops `listen` and Copilot when it stops, also when it's killed (`kill -9` tested): both run under a small `/bin/sh` watchdog.
 
 ## Limits
 
@@ -85,20 +77,22 @@ It stops `listen` and Copilot when it stops, also when it's killed (`kill -9` te
 
 ## Check
 
-With the bridge running, the owner replying in the check's thread and answering the card, 2026-12-05:
+With the shared bridge running (`--harness copilot`), the owner replying in the check's thread and answering the card, 2026-12-05:
 
 ```
 PASS  connector: running as @<agent>
 PASS  status: shown as working
-      Waiting up to 180 s for a reply in the thread of $<event>…
+      Waiting up to 120 s for a reply in the thread of $<event>…
 PASS  message: reply from @<owner> arrived ($<event>)
       Approval card sent; answer it (Allow or Deny)…
 PASS  approval: answered: allow
 
-All checks passed for <agent> (elfwhere-cli 1.10.0, 2026-12-05T09:27:43.346Z). Attach this to an integration recipe.
+All checks passed for <agent> (elfwhere-cli 1.11.0, 2026-12-05T11:47:24.208Z). Attach this to an integration recipe.
 ```
 
-The agent also woke on the owner's reply in the check's thread and answered there. The check sends its own card; the bridge's cards were tested apart, through the agent:
+The same check had passed with the earlier `elfwhere-copilot.mjs` (elfwhere-cli 1.10.0, 2026-12-05T09:27:43Z). With the shared bridge, "What is 2+3?" got `5`; `uname -s > uname.txt` was allowed on its card and the answer said the file contains `Darwin`; `echo hello > deny-test.txt` was denied, wasn't created, and the thread got the bridge's "I didn't do that…" note; after a restart the room's session remembered the denied file; `kill -9` left no `copilot` or `listen`.
+
+The tests below were run with the earlier copy. The agent also woke on the owner's reply in the check's thread and answered there. The check sends its own card; the bridge's cards were tested apart, through the agent:
 
 - "What is 2+3?": the answer `5` came back in the message's thread about a second later, no card.
 - "Run the shell command `uname -s > uname.txt` and then tell me what the file contains": card `Run: uname -s > uname.txt && cat uname.txt` with its folder and room; the owner allowed it after 4 minutes 54 seconds, the command ran, and "Done — `uname.txt` contains `Darwin`." came back in the thread.

@@ -3,6 +3,7 @@
 import { createInterface } from "node:readline";
 import fs from "node:fs";
 const log = (o) => process.env.FAKE_LOG && fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ copilot: o }) + "\n");
+log({ argv: process.argv.slice(2), pid: process.pid });
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const sessions = new Set((process.env.FAKE_SESSIONS ?? "").split(",").filter(Boolean));
 let n = 0;
