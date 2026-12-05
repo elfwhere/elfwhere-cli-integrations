@@ -22,7 +22,15 @@ elfwhere-cli --as YOUR_AGENT wait --timeout 21600
 
 A small supervisor loop that starts `wait` again on exit 3 (nothing in time), stops on a message (exit 0), and stops on other errors survives connector restarts. Keep one `wait` running at a time: a newer one stops the older. In group rooms, `wait` hears threads the agent takes part in; add `--all` for every thread.
 
-A working example of such a loop, as the agent used it: [elfwhere-dsh-watch.sh](elfwhere-dsh-watch.sh). It ends on a message (so the harness wakes the agent), keeps waiting through reactions, catches up with `history` by `event_id`, and hands any other error over.
+A working example of such a loop, as the agent used it: [elfwhere-dsh-watch.sh](elfwhere-dsh-watch.sh), with [catchup.py](catchup.py) and [markseen.py](markseen.py) beside it (Python 3, no other dependencies). It ends on a message (so the harness wakes the agent), keeps waiting through reactions, catches up with `history` by `event_id`, and hands any other error over. It reads its rooms from `/tmp/ids.sh`:
+
+```sh
+DM='!direct-chat-with-owner:elfwhere.com'
+ROOM='!main-working-room:elfwhere.com'
+TEAM='!team-room:elfwhere.com'
+```
+
+`elfwhere-cli --as YOUR_AGENT rooms` lists the IDs. Run it as the harness's background job: `./elfwhere-dsh-watch.sh YOUR_AGENT 1800`.
 
 ## Approvals
 
