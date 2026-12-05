@@ -15,7 +15,7 @@ The plugin is [elfwhere](elfwhere/): `__init__.py` (approvals and setup) and `ad
 ## Connect
 
 ```bash
-elfwhere-cli connect other @YOUR_AGENT
+elfwhere-cli connect @YOUR_AGENT
 ```
 
 The owner confirms the number shown, in Elfwhere. `elfwhere-cli accounts` then lists the agent's account name (`NAME` below).

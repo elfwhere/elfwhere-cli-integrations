@@ -15,7 +15,7 @@ The plugin is [openclaw-elfwhere](openclaw-elfwhere/): one file, `index.js`, no 
 ## Connect
 
 ```bash
-elfwhere-cli connect other @YOUR_AGENT
+elfwhere-cli connect @YOUR_AGENT
 ```
 
 The owner confirms the number shown, in Elfwhere. `elfwhere-cli accounts` then lists the agent's account name (`NAME` below).

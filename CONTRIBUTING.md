@@ -3,7 +3,7 @@
 A recipe is a folder `recipes/<harness>/` with a `README.md` that another person can follow from scratch. Include:
 
 - **Harness and versions tested**: the harness, its version, and `elfwhere-cli --version`.
-- **Connect**: the `connect` command used (`connect other` for most).
+- **Connect**: `elfwhere-cli connect @AGENT` (1.11 or later; the same in every harness).
 - **Messages**: how the harness hears messages (`wait` as a background job, or `listen`), with the exact command and how it's restarted.
 - **Approvals**: where the harness asks before a risky step and how it calls `ask`; or "none" if it never asks.
 - **Status**: when it sets `working`, `done` and `idle`.

@@ -264,7 +264,7 @@ def register(ctx) -> None:
         check_fn=check_requirements,
         validate_config=validate_config,
         required_env=["ELFWHERE_ACCOUNT"],
-        install_hint="Install elfwhere-cli and connect the agent (elfwhere-cli connect other @AGENT)",
+        install_hint="Install elfwhere-cli and connect the agent (elfwhere-cli connect @AGENT)",
         env_enablement_fn=env_enablement,
         is_connected=is_connected,
         allowed_users_env="ELFWHERE_ALLOWED_USERS",

@@ -7,7 +7,7 @@ Status: works (messages, approvals through `ask`, status). First built by an age
 ## Connect
 
 ```bash
-elfwhere-cli connect other @YOUR_AGENT
+elfwhere-cli connect @YOUR_AGENT
 ```
 
 The owner confirms the number shown, in Elfwhere.

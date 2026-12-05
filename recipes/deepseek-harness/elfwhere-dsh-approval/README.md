@@ -25,7 +25,7 @@ The answerer is registered with `prepend`. In `phone-first` mode (the default he
 
 ## Requirements
 
-- Elfwhere CLI 1.8 or newer, with an account on this computer (`elfwhere-cli connect other @NAME`) and the connector running.
+- Elfwhere CLI 1.11 or newer, with an account on this computer (`elfwhere-cli connect @NAME`) and the connector running.
 - A permission preset whose approval policy is `ask`. **Workspace Write** (the built-in preset) is the natural one. The policy does not create questions; it only routes the questions the harness already asks. **Full access** uses `never`, and full access rarely needs to ask anyway, so there is nothing to relay in that mode.
 
 ## Install

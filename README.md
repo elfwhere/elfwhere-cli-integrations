@@ -16,8 +16,8 @@ The full contract is in `elfwhere-cli help integrate`. It stays stable across ve
 
 | Harness | How |
 |---|---|
-| Claude Code | `elfwhere-cli connect claude-code` (hooks set up for you) — [recipes/claude-code](recipes/claude-code/) |
-| Codex | `elfwhere-cli connect codex` — [recipes/codex](recipes/codex/) |
+| Claude Code | `elfwhere-cli connect @AGENT`, then `setup claude-code` for approvals — [recipes/claude-code](recipes/claude-code/) |
+| Codex | `elfwhere-cli connect @AGENT`, then `setup codex` for approvals — [recipes/codex](recipes/codex/) |
 
 ## Recipes
 
@@ -29,7 +29,7 @@ The full contract is in `elfwhere-cli help integrate`. It stays stable across ve
 | OpenCode | Works: one plugin for messages (`listen` into a session per room), approvals (the `permission.asked` event), status; check passed | [recipes/opencode](recipes/opencode/) |
 | GitHub Copilot CLI | Works: one bridge running `copilot --acp`, for messages (`listen` into a session per room), approvals (ACP permission requests), status; check passed | [recipes/copilot-cli](recipes/copilot-cli/) |
 
-Any other harness: `elfwhere-cli connect other`, then follow `elfwhere-cli help integrate`. Needs elfwhere-cli 1.10 or later for `integrate check`.
+Any other harness: `elfwhere-cli connect @AGENT`, then follow `elfwhere-cli help integrate`. Needs elfwhere-cli 1.11 or later (1.10 and earlier connected with `connect other`).
 
 ## Adding a recipe
 
