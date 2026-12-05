@@ -1,0 +1,46 @@
+{
+  "id": "elfwhere",
+  "name": "Elfwhere",
+  "description": "Approvals on the owner's phone, Elfwhere messages that wake the agent, and status, through elfwhere-cli.",
+  "categories": ["other"],
+  "contracts": {
+    "tools": ["elfwhere_send"]
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["account"],
+    "properties": {
+      "account": {
+        "type": "string",
+        "description": "The agent's account on this computer (elfwhere-cli accounts)"
+      },
+      "cli": {
+        "type": "string",
+        "description": "The elfwhere-cli command (default elfwhere-cli; elfwhere-cli-dev on the dev server)"
+      },
+      "agentId": {
+        "type": "string",
+        "description": "The OpenClaw agent that Elfwhere messages go to (default main)"
+      },
+      "askTools": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "OpenClaw tool ids that ask the owner first (default [\"exec\"])"
+      },
+      "askTimeoutSeconds": {
+        "type": "integer",
+        "minimum": 10,
+        "maximum": 580,
+        "description": "How long a card waits for the owner before the call is blocked (default 540)"
+      },
+      "listen": {
+        "type": "boolean",
+        "description": "Bring Elfwhere messages to the agent (default true)"
+      }
+    }
+  }
+}

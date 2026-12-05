@@ -1,0 +1,17 @@
+{
+  "name": "openclaw-elfwhere",
+  "version": "0.1.0",
+  "description": "Connects an OpenClaw agent to Elfwhere through elfwhere-cli: approvals on the owner's phone, messages that wake the agent, and status.",
+  "license": "MIT",
+  "type": "module",
+  "peerDependencies": {
+    "openclaw": ">=2026.12.3"
+  },
+  "openclaw": {
+    "extensions": ["./index.js"],
+    "compat": {
+      "pluginApi": ">=2026.12.3",
+      "minGatewayVersion": "2026.12.3"
+    }
+  }
+}
