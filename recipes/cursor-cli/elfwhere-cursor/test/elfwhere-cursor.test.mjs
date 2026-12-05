@@ -1,0 +1,333 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Answer, refusal, card, oneLine, options, outcome, parseLine, promptText, PREAMBLE } from "../elfwhere-cursor.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const BRIDGE = path.join(here, "..", "elfwhere-cursor.mjs");
+const OPTS = [
+  { optionId: "allow_once", kind: "allow_once", name: "Allow once" },
+  { optionId: "reject_once", kind: "reject_once", name: "Deny" },
+];
+
+// ---- pure helpers -----------------------------------------------------------
+
+test("oneLine squashes whitespace and clips", () => {
+  assert.equal(oneLine(" a\n b  c ", 10), "a b c");
+  assert.equal(oneLine("abcdef", 4), "abc…");
+  assert.equal(oneLine(undefined, 4), "");
+});
+
+test("card: a shell command", () => {
+  const c = card(
+    { toolCall: { kind: "execute", title: "uname -s", rawInput: { command: "uname -s", description: "Show the OS" } } },
+    { cwd: "/w", origin: "Ops" }
+  );
+  assert.equal(c.title, "Run: uname -s");
+  assert.equal(c.details, "Show the OS\n\nIn /w\n\nWorking on a message in Ops");
+});
+
+test("card: a long or multi-line command is shown in full in the details", () => {
+  const cmd = "echo one\necho two";
+  const c = card({ toolCall: { kind: "execute", rawInput: { command: cmd } } });
+  assert.equal(c.title, "Run: echo one echo two");
+  assert.ok(c.details.startsWith(cmd));
+  const long = "x".repeat(400);
+  const d = card({ toolCall: { kind: "execute", rawInput: { command: long } } });
+  assert.ok(d.title.length <= 185);
+  assert.ok(d.details.startsWith(long));
+});
+
+test("card: Cursor's request has only the title and an allowlist note", () => {
+  const call = {
+    toolCallId: "c1",
+    title: "`uname -s > uname.txt && cat uname.txt`",
+    kind: "execute",
+    content: [{ type: "content", content: { type: "text", text: "Not in allowlist: cat, uname" } }],
+  };
+  const c = card({ toolCall: call }, { cwd: "/w", origin: "Ops" });
+  assert.equal(c.title, "Run: uname -s > uname.txt && cat uname.txt");
+  assert.equal(c.details, "Not in allowlist: cat, uname\n\nIn /w\n\nWorking on a message in Ops");
+  // The input seen earlier in a tool_call_update wins over the title
+  const d = card({ toolCall: { ...call, rawInput: {} } }, { seen: { command: "uname -s > u.txt" } });
+  assert.equal(d.title, "Run: uname -s > u.txt");
+  assert.equal(card({ toolCall: { kind: "edit", title: "Edit `/w/a.txt`" } }).title, "Edit: /w/a.txt");
+});
+
+test("card: an edit, a fetch, an unknown kind", () => {
+  assert.equal(card({ toolCall: { kind: "edit", title: "Edit a.txt", rawInput: { path: "/w/a.txt" } } }).title, "Edit: /w/a.txt");
+  assert.equal(card({ toolCall: { kind: "fetch", rawInput: { url: "https://x.test" } } }).title, "Fetch: https://x.test");
+  assert.equal(card({ toolCall: { kind: "other", title: "github-mcp-server/create_issue" } }).title, "Use a tool: github-mcp-server/create_issue");
+  assert.equal(card({}).title, "Use a tool: a tool");
+});
+
+test("outcome: allowed, denied, no answer, failure", () => {
+  assert.deepEqual(outcome(0, OPTS), { outcome: { outcome: "selected", optionId: "allow_once" } });
+  assert.deepEqual(outcome(2, OPTS), { outcome: { outcome: "selected", optionId: "reject_once" } });
+  assert.deepEqual(outcome(3, OPTS), { outcome: { outcome: "selected", optionId: "reject_once" } });
+  assert.deepEqual(outcome(-1, OPTS), { outcome: { outcome: "selected", optionId: "reject_once" } });
+});
+
+test("outcome: never picks an always option for a once answer when once exists; cancels with no reject option", () => {
+  const all = [{ optionId: "a", kind: "allow_always" }, ...OPTS, { optionId: "r", kind: "reject_always" }];
+  assert.equal(outcome(0, all).outcome.optionId, "allow_once");
+  assert.equal(outcome(2, all).outcome.optionId, "reject_once");
+  assert.deepEqual(outcome(2, [{ optionId: "a", kind: "allow_once" }]), { outcome: { outcome: "cancelled" } });
+  assert.deepEqual(outcome(0, []), { outcome: { outcome: "cancelled" } });
+});
+
+test("refusal says what wasn't done and why", () => {
+  assert.equal(refusal({ title: "Run: rm -rf x", code: 2 }), "I didn't do that: the owner denied `rm -rf x` in Elfwhere, so I stopped there.");
+  assert.match(refusal({ title: "Edit: /a: b", code: 3 }), /nobody answered the approval for `\/a: b` in time/);
+  assert.match(refusal({ title: "Run: x", code: -1 }), /couldn't ask the owner about `x`/);
+});
+
+test("parseLine keeps messages, skips the rest", () => {
+  const m = { event: "message", room_id: "!r", event_id: "$e", text: "hi" };
+  assert.deepEqual(parseLine(JSON.stringify(m)), m);
+  assert.equal(parseLine("not json"), null);
+  assert.equal(parseLine(JSON.stringify({ event: "listening", rooms: [] })), null);
+  assert.equal(parseLine(JSON.stringify({ ...m, kind: "answer" })), null);
+  assert.equal(parseLine(JSON.stringify({ event: "message", room_id: "!r" })), null);
+});
+
+test("promptText: preamble, sender, room, event id, context outside DMs", () => {
+  const t = promptText([
+    { event_id: "$1", sender_name: "Ann", room_name: "Ops", text: "hi", context: [{ text: "earlier" }], why: "mention" },
+    { event_id: "$2", sender: "@b:x", text: "also", context: [{ text: "x" }], why: "dm" },
+  ]);
+  assert.ok(t.startsWith(PREAMBLE));
+  assert.match(t, /Elfwhere message from Ann in Ops \(event_id \$1\):\nhi\n\(context: /);
+  assert.match(t, /Elfwhere message from @b:x \(event_id \$2\):\nalso$/);
+});
+
+test("Answer keeps the text after the last tool call", () => {
+  const a = new Answer();
+  const chunk = (text) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+  a.update(chunk("I'll "));
+  a.update(chunk("run it."));
+  a.update({ sessionUpdate: "tool_call" });
+  a.update({ sessionUpdate: "tool_call_update" });
+  a.update(chunk("Done: "));
+  a.update(chunk("Darwin"));
+  a.update({ sessionUpdate: "usage_update" });
+  assert.equal(a.final(), "Done: Darwin");
+  const b = new Answer();
+  b.update(chunk("only"));
+  b.update({ sessionUpdate: "tool_call" });
+  assert.equal(b.final(), "only"); // nothing after the tool: keep what there was
+});
+
+test("options: argv wins over env; agent options after --", () => {
+  const o = options(["--account", "a1", "--ask-timeout=5", "--cwd", "/tmp", "--", "--model", "m"], {
+    ELFWHERE_ACCOUNT: "env",
+    ELFWHERE_CLI: "/x/cli",
+    CURSOR_CONFIG_DIR: "/h",
+  });
+  assert.equal(o.account, "a1");
+  assert.equal(o.cli, "/x/cli");
+  assert.equal(o.askTimeout, 10); // at least 10 s
+  assert.equal(o.cwd, path.resolve("/tmp"));
+  assert.deepEqual(o.agentArgs, ["--model", "m"]);
+  assert.equal(options(["--account", "b"], {}).agent, "agent");
+  assert.equal(o.state, path.join("/h", "elfwhere", "a1.json"));
+  assert.throws(() => options(["--nope"], {}), /unknown option/);
+});
+
+// ---- the bridge, end to end with stand-ins ----------------------------------
+
+function runBridge({ messages, askCode = 0, sessions = "", state, extra = [] }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "elfwhere-cursor-"));
+  const log = path.join(dir, "log.jsonl");
+  const msgs = path.join(dir, "messages.jsonl");
+  fs.writeFileSync(msgs, messages.map((m) => JSON.stringify(m)).join("\n") + "\n");
+  if (state) fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify(state));
+  const child = spawn(
+    process.execPath,
+    [BRIDGE, "--account", "agent1", "--cli", path.join(here, "..", "test-support", "fake-cli.mjs"), "--agent", path.join(here, "..", "test-support", "fake-cursor.mjs"), "--cwd", dir, "--state", path.join(dir, "state.json"), ...extra],
+    {
+      env: { ...process.env, FAKE_LOG: log, FAKE_MESSAGES: msgs, FAKE_ASK_CODE: String(askCode), FAKE_SESSIONS: sessions },
+      stdio: ["ignore", "ignore", "pipe"],
+    }
+  );
+  const entries = () =>
+    fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const until = async (pred, ms = 8000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (pred(entries())) return entries();
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("timed out; log:\n" + JSON.stringify(entries(), null, 1));
+  };
+  const stop = (signal = "SIGTERM") =>
+    new Promise((res) => {
+      if (child.exitCode !== null || child.signalCode !== null) return res();
+      // "exit", not "close": a process the bridge left behind keeps its pipes open
+      child.on("exit", res);
+      child.kill(signal);
+    });
+  return { dir, entries, until, stop };
+}
+
+const cliCalls = (log, cmd) => log.filter((e) => e.args?.[2] === cmd);
+const msg = (id, text, room = "!room") => ({ event: "message", room_id: room, room_name: "Ops", event_id: id, sender_name: "Ann", text });
+
+test("a message is answered in its thread, with working and done around it", async () => {
+  const b = runBridge({ messages: [msg("$m1", "What is 2+3?")] });
+  try {
+    const log = await b.until((l) => cliCalls(l, "status").some((e) => e.args[3] === "done"));
+    const send = cliCalls(log, "send")[0];
+    assert.deepEqual(send.args.slice(2), ["send", "--json", "--thread=$m1", "--text-file", "-"]);
+    assert.equal(send.input, "5");
+    assert.deepEqual(cliCalls(log, "status").map((e) => e.args[3]), ["working", "done"]);
+    assert.equal(cliCalls(log, "status")[0].args[4], "--room=!room");
+    assert.equal(cliCalls(log, "ask").length, 0);
+    assert.equal(cliCalls(log, "listen")[0].args.slice(2).join(" "), "listen --json");
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(b.dir, "state.json"), "utf8")), { "!room": "s1" });
+  } finally {
+    await b.stop();
+  }
+});
+
+test("a call that needs approval sends a card; Allow runs it", async () => {
+  const b = runBridge({ messages: [msg("$m2", "touch f please")], askCode: 0 });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length > 0);
+    const ask = cliCalls(log, "ask")[0].args.slice(2);
+    assert.equal(ask[0], "ask");
+    assert.equal(ask[1], "--title=Run: touch f");
+    assert.match(ask[2], /^--details=Not in allowlist: touch\n\nIn .+\n\nWorking on a message in Ops$/);
+    assert.equal(ask[3], "--timeout=600");
+    assert.equal(cliCalls(log, "send")[0].input, "Ran it.");
+  } finally {
+    await b.stop();
+  }
+});
+
+test("Deny (exit 2) and no answer (exit 3) reject the call; the agent's own words are sent", async () => {
+  for (const code of [2, 3]) {
+    const b = runBridge({ messages: [msg("$m3", "touch f please")], askCode: code });
+    try {
+      const log = await b.until((l) => cliCalls(l, "send").length > 0);
+      assert.equal(cliCalls(log, "send")[0].input, "The command was rejected, so f wasn't created.");
+    } finally {
+      await b.stop();
+    }
+  }
+});
+
+test("a rejected call the agent says nothing about gets the bridge's note", async () => {
+  const b = runBridge({ messages: [msg("$m6", "touch f please, silent")], askCode: 2 });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length > 0);
+    assert.equal(cliCalls(log, "send")[0].input, refusal({ title: "Run: touch f", code: 2 }));
+  } finally {
+    await b.stop();
+  }
+});
+
+test("agent options go before acp", async () => {
+  const b = runBridge({ messages: [msg("$m7", "What is 2+3?")], extra: ["--", "--model", "m1"] });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length > 0);
+    assert.deepEqual(log.find((e) => e.cursor?.argv).cursor.argv, ["--model", "m1", "acp"]);
+  } finally {
+    await b.stop();
+  }
+});
+
+test("a saved session is loaded again; its replayed history isn't sent", async () => {
+  const b = runBridge({ messages: [msg("$m4", "What is 2+3?")], sessions: "old1", state: { "!room": "old1" } });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length > 0);
+    const methods = log.filter((e) => e.cursor?.method).map((e) => e.cursor.method);
+    assert.deepEqual(methods, ["initialize", "session/load", "session/prompt"]);
+    assert.equal(log.find((e) => e.cursor?.method === "session/prompt").cursor.params.sessionId, "old1");
+    assert.equal(cliCalls(log, "send")[0].input, "5");
+  } finally {
+    await b.stop();
+  }
+});
+
+test("a saved session that's gone is replaced by a new one", async () => {
+  const b = runBridge({ messages: [msg("$m5", "What is 2+3?")], state: { "!room": "gone" } });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length > 0);
+    const methods = log.filter((e) => e.cursor?.method).map((e) => e.cursor.method);
+    assert.deepEqual(methods, ["initialize", "session/load", "session/new", "session/prompt"]);
+    await b.until(() => JSON.parse(fs.readFileSync(path.join(b.dir, "state.json"), "utf8"))["!room"] !== "gone");
+  } finally {
+    await b.stop();
+  }
+});
+
+test("rooms get their own sessions; card answers and notices aren't prompts", async () => {
+  const b = runBridge({
+    messages: [
+      { event: "listening", rooms: [{ room_id: "!a", name: "A" }] },
+      { ...msg("$x", "yes abcde", "!a"), kind: "answer" },
+      msg("$a1", "What is 2+3?", "!a"),
+      msg("$b1", "What is 2+3?", "!b"),
+    ],
+  });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length === 2);
+    const prompts = log.filter((e) => e.cursor?.method === "session/prompt");
+    assert.equal(prompts.length, 2);
+    assert.notEqual(prompts[0].cursor.params.sessionId, prompts[1].cursor.params.sessionId);
+    assert.deepEqual(cliCalls(log, "send").map((e) => e.args[4]).sort(), ["--thread=$a1", "--thread=$b1"]);
+  } finally {
+    await b.stop();
+  }
+});
+
+test("messages that come during a turn go into the next turn together", async () => {
+  const b = runBridge({
+    messages: [msg("$q1", "touch f please"), msg("$q2", "What is 2+3?"), msg("$q3", "and again 2+3")],
+  });
+  try {
+    const log = await b.until((l) => cliCalls(l, "send").length === 2);
+    const prompts = log.filter((e) => e.cursor?.method === "session/prompt").map((e) => e.cursor.params.prompt[0].text);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /\$q2[\s\S]*\$q3/);
+    assert.equal(cliCalls(log, "send")[1].args[4], "--thread=$q3");
+  } finally {
+    await b.stop();
+  }
+});
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("kill -9 of the bridge leaves no agent acp running", { skip: process.platform === "win32" }, async () => {
+  const b = runBridge({ messages: [msg("$k1", "What is 2+3?")] });
+  const log = await b.until((l) => cliCalls(l, "send").length > 0);
+  const pid = log.find((e) => e.cursor?.pid).cursor.pid;
+  assert.ok(alive(pid));
+  await b.stop("SIGKILL");
+  const end = Date.now() + 5000;
+  while (alive(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+  const left = alive(pid);
+  if (left) process.kill(pid, "SIGKILL");
+  assert.equal(left, false, "agent acp outlived the bridge");
+});
+
+test("without an account it says so and exits 64", async () => {
+  const child = spawn(process.execPath, [BRIDGE], { env: { ...process.env, ELFWHERE_ACCOUNT: "" }, stdio: ["ignore", "ignore", "pipe"] });
+  let err = "";
+  child.stderr.on("data", (d) => (err += d));
+  const code = await new Promise((r) => child.on("close", r));
+  assert.equal(code, 64);
+  assert.match(err, /--account/);
+});

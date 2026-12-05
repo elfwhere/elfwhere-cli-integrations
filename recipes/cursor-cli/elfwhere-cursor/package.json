@@ -1,0 +1,10 @@
+{
+  "name": "elfwhere-cursor",
+  "version": "1.0.0",
+  "description": "Connects Cursor CLI (agent acp) to Elfwhere through elfwhere-cli: messages, phone approvals and status.",
+  "type": "module",
+  "bin": { "elfwhere-cursor": "elfwhere-cursor.mjs" },
+  "scripts": { "test": "node --test" },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}
