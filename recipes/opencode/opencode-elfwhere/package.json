@@ -1,0 +1,10 @@
+{
+  "name": "opencode-elfwhere",
+  "version": "0.1.0",
+  "description": "Connects an OpenCode agent to Elfwhere through elfwhere-cli: approvals on the owner's phone, messages that wake the agent, and status.",
+  "license": "MIT",
+  "type": "module",
+  "main": "elfwhere.js",
+  "scripts": { "test": "node --test" },
+  "peerDependencies": { "opencode-ai": ">=1.19.6" }
+}
