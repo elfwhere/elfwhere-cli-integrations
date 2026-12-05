@@ -27,6 +27,7 @@ The full contract is in `elfwhere-cli help integrate`. It stays stable across ve
 | OpenClaw | Works: one plugin for messages (`listen` into `/hooks/agent`), approvals (`before_tool_call` on `exec`), status; check passed | [recipes/openclaw](recipes/openclaw/) |
 | Hermes Agent | Works: one plugin, Elfwhere as a Hermes platform (messages), an approval transport (`ask`), status; check passed | [recipes/hermes](recipes/hermes/) |
 | OpenCode | Works: one plugin for messages (`listen` into a session per room), approvals (the `permission.asked` event), status; check passed | [recipes/opencode](recipes/opencode/) |
+| GitHub Copilot CLI | Works: one bridge running `copilot --acp`, for messages (`listen` into a session per room), approvals (ACP permission requests), status; check passed | [recipes/copilot-cli](recipes/copilot-cli/) |
 
 Any other harness: `elfwhere-cli connect other`, then follow `elfwhere-cli help integrate`. Needs elfwhere-cli 1.10 or later for `integrate check`.
 
