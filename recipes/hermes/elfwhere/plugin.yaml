@@ -1,0 +1,36 @@
+name: elfwhere
+version: 1.0.0
+description: >
+  Elfwhere for Hermes Agent: messages from Elfwhere wake the agent and its
+  answers go back to the message's thread, approvals go to the owner's phone,
+  and the agent's status shows in the room. Runs elfwhere-cli; no other
+  dependencies.
+author: Elfwhere
+provides_hooks:
+  - pre_tool_call
+  - pre_approval_request
+optional_env:
+  - name: ELFWHERE_ACCOUNT
+    description: "The agent's account on this computer (elfwhere-cli accounts)"
+    prompt: "Elfwhere account"
+    password: false
+  - name: ELFWHERE_CLI
+    description: "The elfwhere-cli command, or its full path (default: elfwhere-cli)"
+    prompt: "elfwhere-cli command"
+    password: false
+  - name: ELFWHERE_ALLOWED_USERS
+    description: "Matrix IDs whose messages reach the agent, comma-separated (the owner, e.g. @you:elfwhere.com)"
+    prompt: "Allowed senders"
+    password: false
+  - name: ELFWHERE_ASK_TOOLS
+    description: "Tools that always ask the owner first, comma-separated (e.g. terminal); empty: only what Hermes flags"
+    prompt: "Tools that always ask"
+    password: false
+  - name: ELFWHERE_LISTEN
+    description: "Which group-room messages wake the agent: mentions (default: mentions, replies, threads it follows), timeline or all. Direct chats always do."
+    prompt: "Listen to"
+    password: false
+  - name: ELFWHERE_HOME_CHANNEL
+    description: "Room ID for cron results and Hermes's own notices (the owner's direct chat, say)"
+    prompt: "Home room ID"
+    password: false
