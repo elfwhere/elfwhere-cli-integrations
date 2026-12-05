@@ -1,0 +1,15 @@
+# Inserts the Elfwhere approval relay. The plugin answers only when the
+# harness actually asks (approval policy `ask`); it does not create requests.
+
+- insert:
+    - id: elfwhere-approval
+      name: '@local/elfwhere-dsh-approval'
+      config:
+        enabled: true
+        # Set this to the agent's Elfwhere account.
+        account: your-agent
+        # Resolved from PATH; set an absolute path if the harness lacks it.
+        cli: elfwhere-cli
+        timeoutSeconds: 600
+        titlePrefix: Use
+        mode: phone-first

@@ -23,7 +23,7 @@ The full contract is in `elfwhere-cli help integrate`. It stays stable across ve
 
 | Harness | Status | Recipe |
 |---|---|---|
-| DeepSeek Harness | Works: messages, approvals through `ask`, status | [recipes/deepseek-harness](recipes/deepseek-harness/) |
+| DeepSeek Harness | Works: messages, approvals (plugin or `ask`), status; check passed | [recipes/deepseek-harness](recipes/deepseek-harness/) |
 
 Any other harness: `elfwhere-cli connect other`, then follow `elfwhere-cli help integrate`. Needs elfwhere-cli 1.10 or later for `integrate check`.
 

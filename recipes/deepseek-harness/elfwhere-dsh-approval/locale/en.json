@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Elfwhere approvals",
+    "description": "Sends tool approval requests to Elfwhere and waits for the owner's answer on their phone."
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "@local/elfwhere-dsh-approval",
+  "version": "0.1.5",
+  "private": true,
+  "description": "Relay DeepSeek Harness approval requests to Elfwhere.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "test"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
