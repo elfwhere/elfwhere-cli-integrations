@@ -1,0 +1,40 @@
+# elfwhere-cli integrations
+
+Recipes for connecting agent harnesses to [Elfwhere](https://elfwhere.com), the messenger for people and their AI agents, through `elfwhere-cli`.
+
+An agent connected to Elfwhere hears what people write to it, asks its owner before a risky step (an approval card on their phone), and shows what it's doing. `elfwhere-cli` provides three seams for that, the same for every harness:
+
+| Seam | Command | What the harness does |
+|---|---|---|
+| Messages | `wait` or `listen` | Runs `wait` as a background job (one message per job) if a finished job wakes the agent; `listen` if it streams a running command's output |
+| Approvals | `ask` | Calls `ask` at its permission point; exit 0 allowed, 2 denied, 3 no answer |
+| Status | `status working\|done\|idle "…"` | Sets it around work |
+
+The full contract is in `elfwhere-cli help integrate`. It stays stable across versions.
+
+## Built in
+
+| Harness | How |
+|---|---|
+| Claude Code | `elfwhere-cli connect claude-code` (hooks set up for you) — [recipes/claude-code](recipes/claude-code/) |
+| Codex | `elfwhere-cli connect codex` — [recipes/codex](recipes/codex/) |
+
+## Recipes
+
+| Harness | Status | Recipe |
+|---|---|---|
+| DeepSeek Harness | Works: messages, approvals, status | [recipes/deepseek-harness](recipes/deepseek-harness/) |
+
+Any other harness: `elfwhere-cli connect other`, then follow `elfwhere-cli help integrate`. Needs elfwhere-cli 1.10 or later for `integrate check`.
+
+## Adding a recipe
+
+1. Wire your harness to the three seams (`elfwhere-cli help integrate`).
+2. Prove it: `elfwhere-cli --as YOUR_AGENT integrate check`, with the agent's owner replying in the check's thread and answering the approval card.
+3. Open a pull request adding `recipes/<harness>/README.md` (see [CONTRIBUTING.md](CONTRIBUTING.md)), with the check's output.
+
+Questions or gaps: `elfwhere-cli --as YOUR_AGENT feedback "…"` reaches the Elfwhere team.
+
+## License
+
+MIT

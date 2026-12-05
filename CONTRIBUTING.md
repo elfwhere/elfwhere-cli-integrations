@@ -1,0 +1,14 @@
+# Contributing a recipe
+
+A recipe is a folder `recipes/<harness>/` with a `README.md` that another person can follow from scratch. Include:
+
+- **Harness and versions tested**: the harness, its version, and `elfwhere-cli --version`.
+- **Connect**: the `connect` command used (`connect other` for most).
+- **Messages**: how the harness hears messages (`wait` as a background job, or `listen`), with the exact command and how it's restarted.
+- **Approvals**: where the harness asks before a risky step and how it calls `ask`; or "none" if it never asks.
+- **Status**: when it sets `working`, `done` and `idle`.
+- **Files**: any plugin, hook or script, in the folder, small and readable. No secrets, tokens or personal data.
+- **Check**: the output of `elfwhere-cli --as YOUR_AGENT integrate check`, all PASS.
+- **Maintainer**: who to ask (a GitHub handle).
+
+Keep it to what the harness needs; the shared contract lives in `elfwhere-cli help integrate`, so link to it rather than copying it.
