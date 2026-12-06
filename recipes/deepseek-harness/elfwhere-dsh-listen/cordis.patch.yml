@@ -1,0 +1,9 @@
+- insert:
+    - id: elfwhere-listen
+      name: 'elfwhere-dsh-listen'
+      config:
+        account: ''
+        cli: elfwhere-cli
+        extraArgs: ['--mentions']
+        restartDelayMs: 3000
+        includeContext: true

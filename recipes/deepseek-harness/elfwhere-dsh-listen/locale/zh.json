@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Elfwhere 监听",
+    "description": "运行 elfwhere-cli listen --json，把每条消息作为用户消息交给 agent，来消息即唤醒，不再依赖 wait 循环。",
+    "detail": "docs/DETAIL.md"
+  }
+}

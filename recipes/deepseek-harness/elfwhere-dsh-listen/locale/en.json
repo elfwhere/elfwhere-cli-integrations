@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Elfwhere listener",
+    "description": "Runs elfwhere-cli listen --json and delivers each message to the agent as a user message, so a reply wakes it without a wait loop.",
+    "detail": "docs/DETAIL.md"
+  }
+}

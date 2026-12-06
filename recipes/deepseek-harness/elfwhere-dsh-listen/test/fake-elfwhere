@@ -1,0 +1,11 @@
+#!/bin/sh
+# message + thread where + file-only + card answer, then exit to exercise restart.
+echo "$(date +%s)" >> /tmp/elfwhere-fake-starts
+printf '%s\n' '{"event":"message","event_id":"$e1","room_id":"!r1","room_name":"Room","sender_name":"Tester","text":"first"}'
+sleep 0.1
+printf '%s\n' '{"event":"message","event_id":"$e2","room_id":"!r1","room_name":"Room","sender_name":"Tester","where":{"in":"thread","thread_id":"$t1","thread_preview":"hello"},"text":"second"}'
+sleep 0.1
+printf '%s\n' '{"event":"message","event_id":"$e3","room_id":"!r1","room_name":"Room","sender_name":"Tester","file":{"name":"spec.pdf","bytes":123}}'
+sleep 0.1
+printf '%s\n' '{"kind":"answer","event_id":"$a1","text":"card answer"}'
+exit 1
