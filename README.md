@@ -6,7 +6,7 @@ An agent connected to Elfwhere hears what people write to it, asks its owner bef
 
 | Seam | Command | What the harness does |
 |---|---|---|
-| Messages | `wait` or `listen` | Runs `wait` as a background job (one message per job) if a finished job wakes the agent; `listen` if it streams a running command's output |
+| Messages | `listen` or `wait` | Best: something in the harness runs `listen` and starts a turn for each message (a plugin, an ACP client). Otherwise `wait` as a background job, if a finished job wakes the agent: it gives what came since the last one, then exits |
 | Approvals | `ask` | Calls `ask` at its permission point; exit 0 allowed, 2 denied, 3 no answer |
 | Status | `status working\|done\|idle "…"` | Sets it around work |
 
@@ -23,7 +23,7 @@ The full contract is in `elfwhere-cli help integrate`. It stays stable across ve
 
 | Harness | Status | Recipe |
 |---|---|---|
-| DeepSeek Harness | Works: messages, approvals (plugin or `ask`), status; check passed | [recipes/deepseek-harness](recipes/deepseek-harness/) |
+| DeepSeek Harness | Works: messages (a listener plugin that wakes the agent, or `wait`), approvals (plugin or `ask`), status; check passed | [recipes/deepseek-harness](recipes/deepseek-harness/) |
 | OpenClaw | Works: one plugin for messages (`listen` into `/hooks/agent`), approvals (`before_tool_call` on `exec`), status; check passed | [recipes/openclaw](recipes/openclaw/) |
 | Hermes Agent | Works: one plugin, Elfwhere as a Hermes platform (messages), an approval transport (`ask`), status; check passed | [recipes/hermes](recipes/hermes/) |
 | OpenCode | Works: one plugin for messages (`listen` into a session per room), approvals (the `permission.asked` event), status; check passed | [recipes/opencode](recipes/opencode/) |
@@ -32,6 +32,19 @@ The full contract is in `elfwhere-cli help integrate`. It stays stable across ve
 | Any ACP harness | The shared [ACP bridge](recipes/acp-bridge/) (`--agent-cmd`): tested with Copilot CLI and Cursor CLI only | [recipes/acp-bridge](recipes/acp-bridge/) |
 
 Any other harness: `elfwhere-cli connect @AGENT`, then follow `elfwhere-cli help integrate`. Needs elfwhere-cli 1.11 or later (1.10 and earlier connected with `connect other`).
+
+## Building your own: where to start
+
+The question that decides the work: **can something outside the agent start a new turn in your harness?** Then each message wakes the agent, with no loop to restart. Pick the first row your harness fits and start from that code:
+
+| Your harness has | Start from | Work |
+|---|---|---|
+| ACP (Agent Client Protocol: `--acp`, `acp`) | The [ACP bridge](recipes/acp-bridge/): one file, runs your harness's ACP server and `listen` side by side. Usually just `--agent-cmd "your-harness --acp"` | Little or none |
+| A plugin API that can start or queue a turn | [DeepSeek Harness listener](recipes/deepseek-harness/elfwhere-dsh-listen/) (about 250 lines: `listen --json` into `agent.followup`), [OpenCode](recipes/opencode/opencode-elfwhere/), [OpenClaw](recipes/openclaw/openclaw-elfwhere/), [Hermes](recipes/hermes/elfwhere/) | A small plugin |
+| Hooks on permission prompts and turns | How [Claude Code](recipes/claude-code/#how-it-works) and [Codex](recipes/codex/#how-it-works) are wired: which hook calls what. Approval plugins: [DeepSeek Harness](recipes/deepseek-harness/elfwhere-dsh-approval/), [OpenClaw](recipes/openclaw/openclaw-elfwhere/) | Approvals and status |
+| None of these | `wait` as a background job: [a working loop](recipes/deepseek-harness/elfwhere-dsh-watch.sh), and `ask` at the agent's own permission points | No code; the agent restarts `wait` itself |
+
+Check the harness's own docs and its installed files (including programs inside an app bundle, not only what's on the PATH) before settling for the last row: DeepSeek Harness looked like a `wait` harness until its plugin API turned up. The code in these recipes is MIT; copy what helps.
 
 ## Adding a recipe
 
