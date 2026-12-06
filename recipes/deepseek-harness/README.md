@@ -78,7 +78,7 @@ PASS  approval: answered: allow
 All checks passed (exit 0).
 ```
 
-(elfwhere-cli 1.12.2, `integrate check --room <the owner's direct chat>`, owner taking part. Before that, a real message woke the agent through the plugin three times, and it answered with the `--reply-to` command the plugin gave it.)
+(elfwhere-cli 1.12.2, `integrate check`, owner taking part in the direct chat with the agent. Before that, a real message woke the agent through the plugin three times, and it answered with the `--reply-to` command the plugin gave it.)
 
 Approach B, with a background `wait`, 2026-12-05:
 
