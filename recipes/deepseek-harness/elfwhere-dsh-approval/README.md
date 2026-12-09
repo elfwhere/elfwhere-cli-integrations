@@ -25,7 +25,7 @@ The answerer is registered with `prepend`. In `phone-first` mode (the default he
 
 ## Requirements
 
-- Elfwhere CLI 1.11 or newer, with an account on this computer (`elfwhere-cli connect @NAME`) and the connector running.
+- Elfwhere CLI 1.11 or newer, with an account on this computer (`elfwhere-cli connect @NAME`) and the connector running. The CLI's own `setup` step is for Claude Code and Codex hooks; this bundle replaces it for DeepSeek Harness.
 - A permission preset whose approval policy is `ask`. **Workspace Write** (the built-in preset) is the natural one. The policy does not create questions; it only routes the questions the harness already asks. **Full access** uses `never`, and full access rarely needs to ask anyway, so there is nothing to relay in that mode.
 
 ## Install
@@ -49,11 +49,12 @@ Workspace Write confines writes to the workspace and asks before the things that
 | `titlePrefix` | `Use` | Card title prefix; the tool name follows |
 | `locale` | (empty) | Preferred key for a localized reason: set `zh` or `en` |
 | `mode` | `phone` | `phone` asks only Elfwhere; `phone-first` asks the phone, then falls back to the desktop prompt; `both` races both cards (experimental) |
+| `sessionId` | (required) | The DSH session this chat runs in; run `echo $DSH_SESSION_ID` in the agent's shell. Only that session's approvals are relayed. |
 
 ## Limitations
 
 - The harness approval request carries the **tool name and reason, not the arguments**. The card cannot show the exact command. Do not approve blind; treat the card as "my agent wants to do something it could not justify in the reason".
-- The plugin answers for **every agent in the profile**; there is no per-agent or per-tool filter yet.
+- It is scoped by `sessionId`: only that DSH session's approvals go to Elfwhere. Every other session in the profile keeps its own desktop prompt. `sessionId` is required because a profile-wide answerer without it would claim every session's approvals and send them as this agent.
 - One-shot only. There is no "always allow".
 - If the CLI cannot run or the phone does not answer in time, the action **fails closed**; it is not forwarded to the screen UI.
 - In `phone` mode the desktop does not show these requests: the screen is not a fallback, and a failed phone path fails closed.

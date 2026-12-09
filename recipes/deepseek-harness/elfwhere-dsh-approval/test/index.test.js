@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { apply, buildCard, normalizeConfig, outcomeForExit, pickReason } from '../index.js'
 
-const base = { account: 'your-agent' }
+const base = { account: 'your-agent', sessionId: 'session-test' }
 
 test('normalizeConfig applies defaults', () => {
   const config = normalizeConfig(base)
@@ -26,6 +26,23 @@ test('normalizeConfig rejects unusable timeouts', () => {
 
 test('normalizeConfig rejects an unknown mode', () => {
   assert.throws(() => normalizeConfig({ ...base, mode: 'desktop' }), /mode/)
+})
+
+test('normalizeConfig requires a session id', () => {
+  assert.throws(() => normalizeConfig({ account: 'your-agent' }), /sessionId/)
+})
+
+test('apply delegates other sessions to the next answerer', async () => {
+  let listener
+  apply({ on: (event, handler) => { if (event === 'approval/request') listener = handler } }, { ...base, cli: '/nonexistent/elfwhere-cli' })
+  assert.ok(listener)
+  let delegated = 0
+  const outcome = await listener(
+    { toolName: 'bash', agent: { id: 'session-other' } },
+    async () => { delegated += 1; return 'rejected' },
+  )
+  assert.equal(outcome, 'rejected')
+  assert.equal(delegated, 1)
 })
 
 test('outcomeForExit maps the documented exit codes', () => {

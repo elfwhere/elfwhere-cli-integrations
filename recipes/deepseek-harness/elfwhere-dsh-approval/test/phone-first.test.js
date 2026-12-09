@@ -20,7 +20,7 @@ function answerer(config) {
     on: (event, handler) => {
       if (event === 'approval/request') listener = handler
     },
-  }, { account: 'your-agent', mode: 'phone-first', ...config })
+  }, { account: 'your-agent', sessionId: 'session-test', mode: 'phone-first', ...config })
   assert.ok(listener, 'expected an approval/request listener')
   return listener
 }
@@ -29,7 +29,7 @@ test('phone-first: a phone allow answers without showing the desktop prompt', as
   const file = await fakeCli('exit 0')
   const listener = answerer({ cli: file })
   let desktop = 0
-  const outcome = await listener({ toolName: 'bash' }, async () => {
+  const outcome = await listener({ toolName: 'bash', agent: { id: 'session-test' } }, async () => {
     desktop += 1
     return 'rejected'
   })
@@ -41,7 +41,7 @@ test('phone-first: a phone deny answers without showing the desktop prompt', asy
   const file = await fakeCli('exit 2')
   const listener = answerer({ cli: file })
   let desktop = 0
-  assert.equal(await listener({ toolName: 'bash' }, async () => { desktop += 1; return 'allowed-once' }), 'rejected')
+  assert.equal(await listener({ toolName: 'bash', agent: { id: 'session-test' } }, async () => { desktop += 1; return 'allowed-once' }), 'rejected')
   assert.equal(desktop, 0)
 })
 
@@ -49,7 +49,7 @@ test('phone-first: no phone answer falls back to the desktop prompt', async () =
   const file = await fakeCli('exit 3')
   const listener = answerer({ cli: file })
   let desktop = 0
-  const outcome = await listener({ toolName: 'bash' }, async () => {
+  const outcome = await listener({ toolName: 'bash', agent: { id: 'session-test' } }, async () => {
     desktop += 1
     return 'allowed-once'
   })
@@ -62,7 +62,7 @@ test('phone-first: an aborted request does not show the desktop prompt', async (
   const listener = answerer({ cli: file })
   const controller = new AbortController()
   let desktop = 0
-  const pending = listener({ toolName: 'bash', signal: controller.signal }, async () => { desktop += 1; return 'allowed-once' })
+  const pending = listener({ toolName: 'bash', signal: controller.signal, agent: { id: 'session-test' } }, async () => { desktop += 1; return 'allowed-once' })
   setTimeout(() => controller.abort(), 30)
   assert.equal(await pending, 'cancelled')
   assert.equal(desktop, 0)

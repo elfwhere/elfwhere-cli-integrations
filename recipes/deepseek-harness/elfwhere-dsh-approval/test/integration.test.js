@@ -27,8 +27,8 @@ function answerer(config) {
 
 test('exit 0 answers allowed-once and passes the card through the CLI', async () => {
   const { dir, file } = await fakeCli('printf "%s\\n" "$@" > "$(dirname "$0")/args.txt"\nexit 0')
-  const listener = answerer({ account: 'your-agent', cli: file })
-  const outcome = await listener({ toolName: 'bash', reason: 'Needs the network', callId: 'call-9' })
+  const listener = answerer({ account: 'your-agent', sessionId: 'session-test', cli: file })
+  const outcome = await listener({ toolName: 'bash', reason: 'Needs the network', callId: 'call-9', agent: { id: 'session-test' } })
   assert.equal(outcome, 'allowed-once')
 
   const args = (await readFile(join(dir, 'args.txt'), 'utf8')).split('\n').filter(Boolean)
@@ -41,35 +41,35 @@ test('exit 0 answers allowed-once and passes the card through the CLI', async ()
 
 test('exit 2 answers rejected', async () => {
   const { file } = await fakeCli('exit 2')
-  const listener = answerer({ account: 'your-agent', cli: file })
-  assert.equal(await listener({ toolName: 'write' }), 'rejected')
+  const listener = answerer({ account: 'your-agent', sessionId: 'session-test', cli: file })
+  assert.equal(await listener({ toolName: 'write', agent: { id: 'session-test' } }), 'rejected')
 })
 
 test('exit 3 answers unavailable', async () => {
   const { file } = await fakeCli('exit 3')
-  const listener = answerer({ account: 'your-agent', cli: file })
-  assert.equal(await listener({ toolName: 'write' }), 'unavailable')
+  const listener = answerer({ account: 'your-agent', sessionId: 'session-test', cli: file })
+  assert.equal(await listener({ toolName: 'write', agent: { id: 'session-test' } }), 'unavailable')
 })
 
 test('a missing binary fails closed as unavailable', async () => {
-  const listener = answerer({ account: 'your-agent', cli: '/nonexistent/elfwhere-cli' })
-  assert.equal(await listener({ toolName: 'write' }), 'unavailable')
+  const listener = answerer({ account: 'your-agent', sessionId: 'session-test', cli: '/nonexistent/elfwhere-cli' })
+  assert.equal(await listener({ toolName: 'write', agent: { id: 'session-test' } }), 'unavailable')
 })
 
 test('an aborted request answers cancelled and stops the CLI', async () => {
   const { file } = await fakeCli('sleep 5\nexit 0')
-  const listener = answerer({ account: 'your-agent', cli: file })
+  const listener = answerer({ account: 'your-agent', sessionId: 'session-test', cli: file })
   const controller = new AbortController()
   const started = Date.now()
-  const pending = listener({ toolName: 'write', signal: controller.signal })
+  const pending = listener({ toolName: 'write', signal: controller.signal, agent: { id: 'session-test' } })
   setTimeout(() => controller.abort(), 50)
   assert.equal(await pending, 'cancelled')
   assert.ok(Date.now() - started < 2000, 'abort should not wait for the CLI')
 })
 
 test('an already-aborted request answers cancelled without spawning', async () => {
-  const listener = answerer({ account: 'your-agent', cli: '/nonexistent/elfwhere-cli' })
+  const listener = answerer({ account: 'your-agent', sessionId: 'session-test', cli: '/nonexistent/elfwhere-cli' })
   const controller = new AbortController()
   controller.abort()
-  assert.equal(await listener({ toolName: 'write', signal: controller.signal }), 'cancelled')
+  assert.equal(await listener({ toolName: 'write', signal: controller.signal, agent: { id: 'session-test' } }), 'cancelled')
 })

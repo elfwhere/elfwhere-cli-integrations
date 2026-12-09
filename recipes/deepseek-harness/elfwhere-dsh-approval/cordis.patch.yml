@@ -13,3 +13,5 @@
         timeoutSeconds: 600
         titlePrefix: Use
         mode: phone-first
+        # The DSH session this chat runs in: echo $DSH_SESSION_ID in its shell.
+        sessionId: session-your-chat

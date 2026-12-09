@@ -23,6 +23,7 @@ const DEFAULTS = Object.freeze({
   titlePrefix: 'Use',
   locale: '',
   mode: 'phone',
+  sessionId: '',
 })
 
 const EXIT_ALLOWED = 0
@@ -54,6 +55,12 @@ export function normalizeConfig(raw) {
   }
   if (config.mode !== 'phone' && config.mode !== 'phone-first' && config.mode !== 'both') {
     throw new Error('config.mode must be "phone", "phone-first" or "both"')
+  }
+  // Required on purpose: without it the answerer claims every session's
+  // approvals in the profile, so other chats' cards would be sent as this
+  // agent. Fail at activation instead.
+  if (typeof config.sessionId !== 'string' || config.sessionId.trim() === '') {
+    throw new Error('config.sessionId is required (the DSH session id this chat runs in)')
   }
   return config
 }
@@ -111,6 +118,10 @@ export function apply(ctx, rawConfig) {
   ctx.on('approval/request', async (request, next) => {
     const signal = request && request.signal
     if (signal && signal.aborted) return 'cancelled'
+    // Only this session's approvals go to this agent; every other session in
+    // the profile keeps its own (desktop) prompt.
+    const agentId = request && request.agent && request.agent.id !== undefined ? String(request.agent.id) : ''
+    if (agentId !== config.sessionId) return await next()
     const card = buildCard(request, config)
     if (config.mode === 'phone') return await askElfwhere(config, card, signal)
     if (config.mode === 'phone-first') {
