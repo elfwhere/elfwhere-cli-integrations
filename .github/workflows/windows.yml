@@ -1,0 +1,70 @@
+# Installs elfwhere-cli on Windows and uses it against a pretend server on the
+# same machine: no account and nothing real is reached. Started by hand only,
+# never by a pull request.
+name: Windows check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      # Where the package under test is; kept out of the log
+      FROM: ${{ secrets.TEST_DOWNLOAD }}
+      NAME: elfwhere-cli-dev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install, as a person pastes it
+        shell: cmd
+        run: powershell -ExecutionPolicy Bypass -c "irm %FROM%/install.ps1 | iex"
+      - name: Each shell finds and runs it
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $bin = "$env:USERPROFILE\.local\bin"
+          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+          "On the user's PATH: $(($path -split ';') -contains $bin)"
+          $env:Path = "$bin;$env:Path"
+          $failed = 0
+          function Try-It($what, $run) {
+            $global:LASTEXITCODE = -1
+            $out = & $run 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -and $out -match $env:NAME) { "ok    $what" }
+            else { $script:failed++; "FAIL  $what (exit $LASTEXITCODE)"; $out.Substring(0, [Math]::Min(600, $out.Length)) }
+          }
+          Try-It 'PowerShell, by name' { & $env:NAME --help }
+          Try-It 'PowerShell, ~/.local/bin' { powershell -NoProfile -ExecutionPolicy Bypass -c "~/.local/bin/$env:NAME --help; exit `$LASTEXITCODE" }
+          Try-It 'PowerShell 7, ~/.local/bin' { pwsh -NoProfile -c "~/.local/bin/$env:NAME --help; exit `$LASTEXITCODE" }
+          Try-It 'cmd, by name' { cmd /c "$env:NAME --help" }
+          Try-It 'Git Bash, by name' { & 'C:\Program Files\Git\bin\bash.exe' -lc "$env:NAME --help" }
+          Try-It 'Git Bash, ~/.local/bin' { & 'C:\Program Files\Git\bin\bash.exe' -lc "~/.local/bin/$env:NAME --help" }
+          exit $failed
+      - name: Use it as an agent does
+        if: ${{ !cancelled() }}
+        shell: powershell
+        env:
+          SMOKE_LEAVE_RUNNING: 1
+        run: |
+          $node = (Get-ChildItem "$env:USERPROFILE\.elfwhere\cli-dev\node-*\node.exe").FullName
+          & $node tests/windows/smoke.mjs "$env:USERPROFILE\.local\bin\$env:NAME.cmd"
+          exit $LASTEXITCODE
+      - name: Update while it runs
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: powershell -ExecutionPolicy Bypass -c "irm %FROM%/install.ps1 | iex"
+      - name: Use it after the update, then stop it
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $root = "$env:USERPROFILE\.elfwhere\cli-dev"
+          "Kept: $((Get-ChildItem $root -Directory).Name -join ', ')"
+          $node = (Get-ChildItem "$root\node-*\node.exe").FullName
+          & $node tests/windows/smoke.mjs "$env:USERPROFILE\.local\bin\$env:NAME.cmd" again
+          exit $LASTEXITCODE
