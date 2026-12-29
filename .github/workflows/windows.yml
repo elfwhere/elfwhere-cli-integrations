@@ -4,6 +4,15 @@
 name: Windows check
 on:
   workflow_dispatch:
+    inputs:
+      fresh:
+        description: Download everything, as on a new computer
+        type: boolean
+        default: true
+      from_package:
+        description: Use the check that came with the package, not the one here
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -20,6 +29,16 @@ jobs:
       NAME: elfwhere-cli-dev
     steps:
       - uses: actions/checkout@v4
+      - name: Node.js from an earlier run
+        if: ${{ !inputs.fresh }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.elfwhere/cli-dev/node-v24.22.3
+          key: node-v24.22.3-${{ matrix.os }}
+      - name: The check that came with the package
+        if: ${{ inputs.from_package }}
+        shell: cmd
+        run: curl.exe -fsSL -o tests/windows/smoke.mjs %FROM%/smoke.mjs
       - name: Install, as a person pastes it
         shell: cmd
         run: powershell -ExecutionPolicy Bypass -c "irm %FROM%/install.ps1 | iex"
@@ -40,8 +59,8 @@ jobs:
             else { $script:failed++; "FAIL  $what (exit $LASTEXITCODE)"; $out.Substring(0, [Math]::Min(600, $out.Length)) }
           }
           Try-It 'PowerShell, by name' { & $env:NAME --help }
-          Try-It 'PowerShell, ~/.local/bin' { powershell -NoProfile -ExecutionPolicy Bypass -c "~/.local/bin/$env:NAME --help; exit `$LASTEXITCODE" }
-          Try-It 'PowerShell 7, ~/.local/bin' { pwsh -NoProfile -c "~/.local/bin/$env:NAME --help; exit `$LASTEXITCODE" }
+          Try-It 'PowerShell, ~/.local/bin and .cmd' { powershell -NoProfile -ExecutionPolicy Bypass -c "~/.local/bin/$env:NAME.cmd --help; exit `$LASTEXITCODE" }
+          Try-It 'PowerShell 7, ~/.local/bin and .cmd' { pwsh -NoProfile -c "~/.local/bin/$env:NAME.cmd --help; exit `$LASTEXITCODE" }
           Try-It 'cmd, by name' { cmd /c "$env:NAME --help" }
           Try-It 'Git Bash, by name' { & 'C:\Program Files\Git\bin\bash.exe' -lc "$env:NAME --help" }
           Try-It 'Git Bash, ~/.local/bin' { & 'C:\Program Files\Git\bin\bash.exe' -lc "~/.local/bin/$env:NAME --help" }
