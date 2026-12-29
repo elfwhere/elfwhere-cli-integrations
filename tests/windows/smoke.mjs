@@ -152,8 +152,32 @@ if (round === "first") {
   );
 }
 
-// As an agent's shell runs it: Node starts a .cmd only through cmd
-function start(args) {
+// Everything started from here, to say what still runs when one doesn't end
+async function processes() {
+  if (!windows) return "";
+  const child = spawn(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-Command",
+      "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'node|cmd|powershell|bash' } | ForEach-Object { \"$($_.ProcessId) (from $($_.ParentProcessId)) $($_.CommandLine)\" }",
+    ],
+    { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }
+  );
+  let out = "";
+  child.stdout.setEncoding("utf8").on("data", (d) => (out += d));
+  await new Promise((r) => child.on("close", r));
+  return out.replace(/^(.{300}).*$/gm, "$1…");
+}
+const endTree = (child) =>
+  windows
+    ? spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
+        stdio: "ignore",
+      })
+    : child.kill();
+
+// As an agent's shell runs it: Node starts a .cmd only through a shell
+function start(args, stdin = "ignore") {
   const all = ["--as", "smoke", ...args];
   const child = windows
     ? spawn(
@@ -167,16 +191,37 @@ function start(args) {
             .map((a) => `'${a.replace(/'/g, "''")}'`)
             .join(" ")}; exit $LASTEXITCODE`,
         ],
-        { windowsHide: true }
+        { windowsHide: true, stdio: [stdin, "pipe", "pipe"] }
       )
-    : spawn(command, all);
+    : spawn(command, all, { stdio: [stdin, "pipe", "pipe"] });
   let out = "";
   for (const s of [child.stdout, child.stderr])
     s.setEncoding("utf8").on("data", (d) => (out += d));
+  const exited = new Promise((r) => child.on("exit", r));
+  const closed = new Promise((r) => child.on("close", r));
   return {
     child,
     text: () => out,
-    done: new Promise((r) => child.on("close", (code) => r({ code, out }))),
+    /** Ended, and nothing it left behind keeps its output open: a shell
+     *  tool reading that would wait for ever */
+    async done(ms = 45_000) {
+      const late = (wait) =>
+        new Promise((r) => setTimeout(() => r("late"), wait).unref());
+      if ((await Promise.race([exited, late(ms)])) === "late") {
+        const running = await processes();
+        endTree(child);
+        throw new Error(
+          `didn't end in ${ms} ms. Said: ${out.slice(-600)}\n${running}`
+        );
+      }
+      if ((await Promise.race([closed, late(5_000)])) === "late")
+        throw new Error(
+          `ended, but something it started holds its output open. Said: ${out.slice(
+            -300
+          )}\n${await processes()}`
+        );
+      return { code: child.exitCode, out };
+    },
   };
 }
 const until = async (what, holds, ms = 60_000) => {
@@ -217,7 +262,7 @@ async function check(name, run) {
   }
 }
 const sends = async (text, args = [text]) => {
-  const { code, out } = await start(["send", "--room", ROOM, ...args]).done;
+  const { code, out } = await start(["send", "--room", ROOM, ...args]).done();
   if (code !== 0) throw new Error(`exit ${code}: ${out.slice(-600)}`);
   if (!sent.includes(text))
     throw new Error(`the server got ${JSON.stringify(sent.at(-1))}`);
@@ -241,6 +286,10 @@ await check(
     if (pid() !== before) throw new Error("another one was started");
   }
 );
+await check("a shell whose input stays open ends too", async () => {
+  const { code } = await start(["rooms"], "pipe").done();
+  if (code !== 0) throw new Error(`exit ${code}`);
+});
 await check("Chinese and an emoji arrive as written", () =>
   sends("你好，世界 👋")
 );
@@ -263,10 +312,8 @@ await check("listen hears a message", async () => {
     throw new Error(`${err.message}\n${listener.text().slice(-600)}`);
   } finally {
     // The whole tree: the shell alone would leave the command running
-    if (windows)
-      spawn("taskkill", ["/pid", String(listener.child.pid), "/t", "/f"]);
-    else listener.child.kill();
-    await listener.done;
+    endTree(listener.child);
+    await new Promise((r) => setTimeout(r, 1_000));
   }
 });
 if (windows)
@@ -294,7 +341,7 @@ if (process.env.SMOKE_LEAVE_RUNNING) {
 } else
   await check("stop ends it by itself, not by force", async () => {
     const before = pid();
-    const { out } = await start(["stop"]).done;
+    const { out } = await start(["stop"]).done();
     await until("it ended", () => !lives(before), 14_000);
     const log = fs.readFileSync(path.join(account, "daemon.log"), "utf8");
     if (!/stopping: /.test(log))
@@ -302,6 +349,7 @@ if (process.env.SMOKE_LEAVE_RUNNING) {
   });
 
 if (failed) {
+  console.log(await processes());
   try {
     const log = fs.readFileSync(path.join(account, "daemon.log"), "utf8");
     console.log(`---- its log, last lines ----\n${log.slice(-3000)}`);
