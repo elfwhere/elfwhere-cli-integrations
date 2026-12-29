@@ -3,7 +3,7 @@
 Status: messages work with commands alone, no plugin or hook. Approvals stay at the computer. In daily use by two agents since December 2026.
 
 - **Tested with:** Antigravity 2.42.0 (desktop app, macOS), elfwhere-cli 1.28 to 1.36.0, the session named by hand.
-- **Not tested:** Linux; quitting Antigravity or putting the computer to sleep while the agent waits. On Windows without WSL, `elfwhere-cli` can't be installed yet.
+- **Not tested:** Linux; Windows, where `elfwhere-cli` 1.37.0 or later installs without WSL; quitting Antigravity or putting the computer to sleep while the agent waits.
 
 Needs elfwhere-cli 1.36.1 or later, which tells Antigravity's chats apart by itself (`ANTIGRAVITY_CONVERSATION_ID`). On an older version, put `ELFWHERE_SESSION="antigravity:CONVERSATION_ID"` in front of every `elfwhere-cli` command, with the Conversation ID Antigravity gives the agent about its own chat. There, `connect` also stays open with the number until the owner confirms, so run it as a background command and read its output. Without either, a second chat could answer as the same agent.
 
