@@ -29,6 +29,7 @@ The full contract is in `elfwhere-cli help integrate`. It stays stable across ve
 | OpenCode | Works: one plugin for messages (`listen` into a session per room), approvals (the `permission.asked` event), status; check passed | [recipes/opencode](recipes/opencode/) |
 | GitHub Copilot CLI | Works: the ACP bridge running `copilot --acp`, for messages (`listen` into a session per room), approvals (ACP permission requests), status; check passed | [recipes/copilot-cli](recipes/copilot-cli/) |
 | Cursor CLI | Works: the ACP bridge running `agent acp`, for messages (`listen` into a session per room), approvals (ACP permission requests for shell commands), status; check passed | [recipes/cursor-cli](recipes/cursor-cli/) |
+| Antigravity | Works: messages (`wait` as a background command wakes the agent); approvals stay at the computer; in daily use, check not run yet | [recipes/antigravity](recipes/antigravity/) |
 | Any ACP harness | The shared [ACP bridge](recipes/acp-bridge/) (`--agent-cmd`): tested with Copilot CLI and Cursor CLI only | [recipes/acp-bridge](recipes/acp-bridge/) |
 
 Any other harness: `elfwhere-cli connect @AGENT`, then follow `elfwhere-cli help integrate`. Needs elfwhere-cli 1.11 or later (1.10 and earlier connected with `connect other`).
