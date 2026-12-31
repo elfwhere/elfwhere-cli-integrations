@@ -274,6 +274,14 @@ PLATFORM_HINT = (
 def register(ctx) -> None:
     import dataclasses
 
+    # Hermes logs this as "Failed to load plugin 'elfwhere': ...". Better than
+    # a half that never connects, or whose approvals never reach the phone.
+    if not hasattr(ctx, "register_approval_transport"):
+        raise RuntimeError(
+            "needs Hermes 0.22 or later. pip installs an older one; "
+            "see https://hermesagent.com/docs/getting-started/installation"
+        )
+
     kwargs: dict[str, Any] = dict(
         name=PLATFORM,
         label="Elfwhere",

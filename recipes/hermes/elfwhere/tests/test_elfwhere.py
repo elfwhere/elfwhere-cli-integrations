@@ -200,6 +200,16 @@ class SetupTests(unittest.TestCase):
         self.assertNotIn("CLAUDE_CODE_SESSION_ID", env)
         self.assertEqual(env["ELFWHERE_SESSION"], "hermes:my-agent")
 
+    def test_a_hermes_that_is_too_old_says_so_and_gets_nothing(self):
+        old = unittest.mock.Mock(spec=["register_platform", "register_hook"])
+        with self.assertRaisesRegex(RuntimeError, "Hermes 0.22 or later"):
+            elfwhere.register(old)
+        old.register_platform.assert_not_called()
+        new = unittest.mock.Mock()
+        elfwhere.register(new)
+        new.register_platform.assert_called_once()
+        new.register_approval_transport.assert_called_once()
+
     def test_enabled_by_the_account(self):
         with Env(ELFWHERE_ACCOUNT=None):
             self.assertIsNone(elfwhere.env_enablement())

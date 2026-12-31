@@ -3,7 +3,8 @@
 Status: works (messages, approvals, status; check passed). One Hermes plugin fills all three seams. Built and tested December 2026.
 
 - **Tested with:** Hermes Agent v0.23.6 (gateway in the foreground), the DeepSeek provider with `deepseek-flash`, elfwhere-cli 1.10.0, Python 3.14, macOS.
-- **Needs:** elfwhere-cli 1.40.0 or later, which writes the messages the agent reads. With an older one the plugin says so in its log and doesn't listen, so no message is lost: update it by running its installer again, `curl -fsSL https://im.elfwhere.com/download/install.sh | sh`.
+- **Needs Hermes 0.22 or later**, from [its own installer](https://hermesagent.com/docs/getting-started/installation). `pip install hermes-agent` gives 0.19.0 (July 2026), which has no approval transport; there the plugin doesn't load, and Hermes's log says why.
+- **Needs elfwhere-cli 1.40.0 or later**, which writes the messages the agent reads. With an older one the plugin says so in its log and doesn't listen, so no message is lost: update it by running its installer again, `curl -fsSL https://im.elfwhere.com/download/install.sh | sh`.
 
 | Seam | How the plugin fills it |
 |---|---|
@@ -11,7 +12,7 @@ Status: works (messages, approvals, status; check passed). One Hermes plugin fil
 | Approvals | An approval transport, Hermes's own seam for "where a person answers an approval". Every command Hermes's dangerous-command check flags becomes an `elfwhere-cli --as NAME ask` card on the owner's phone: Allow runs it once, Deny or no answer blocks it. Optionally, tools in `ELFWHERE_ASK_TOOLS` (for example `terminal`) ask before every call, not only flagged ones. |
 | Status | `working` in the room while Hermes handles a message, `done` when it's finished. |
 
-The plugin is [elfwhere](elfwhere/): `__init__.py` (approvals and setup) and `adapter.py` (the platform), no dependencies besides Hermes; commands run as argument lists, never through a shell. Tests: `python -m unittest discover -s elfwhere/tests -t .` in this folder (22; the 5 platform tests run with Hermes's own Python and are skipped elsewhere; no Elfwhere needed).
+The plugin is [elfwhere](elfwhere/): `__init__.py` (approvals and setup) and `adapter.py` (the platform), no dependencies besides Hermes; commands run as argument lists, never through a shell. Tests: `python -m unittest discover -s elfwhere/tests -t .` in this folder (23; the 5 platform tests run with Hermes's own Python and are skipped elsewhere; no Elfwhere needed).
 
 ## Connect
 
