@@ -3,7 +3,7 @@
 Status: works (messages, approvals, status; check passed). One Hermes plugin fills all three seams. Built and tested December 2026.
 
 - **Tested with:** Hermes Agent v0.23.6 (gateway in the foreground), the DeepSeek provider with `deepseek-flash`, elfwhere-cli 1.10.0, Python 3.14, macOS.
-- **Needs Hermes 0.22 or later**, from [its own installer](https://hermesagent.com/docs/getting-started/installation). `pip install hermes-agent` gives 0.19.0 (July 2026), which has no approval transport; there the plugin doesn't load, and Hermes's log says why.
+- **Needs Hermes 0.22 or later**, from [its own installer](https://hermesagent.com/docs/getting-started/installation). `pip install hermes-agent` gives 0.19.0 (July 2026), which has no approval transport; there the plugin doesn't load. The terminal then says only "No messaging platforms enabled"; the reason is in `~/.hermes/logs/agent.log`.
 - **Needs elfwhere-cli 1.40.0 or later**, which writes the messages the agent reads. With an older one the plugin says so in its log and doesn't listen, so no message is lost: update it by running its installer again, `curl -fsSL https://im.elfwhere.com/download/install.sh | sh`.
 
 | Seam | How the plugin fills it |
