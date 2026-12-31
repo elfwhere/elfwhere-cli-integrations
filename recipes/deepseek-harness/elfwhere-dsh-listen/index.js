@@ -162,7 +162,7 @@ export function apply(ctx, config = {}) {
     checking = false
     if (disposed || !agent || child) return
     if (!writesMessages(version)) {
-      log('error', `not listening as ${account}: needs elfwhere-cli 1.40.0 or later (${command} update), this is: ${version}`)
+      log('error', `not listening as ${account}: needs elfwhere-cli 1.40.0 or later (run its installer again), this is: ${version}`)
       scheduleRestart()
       return
     }

@@ -2,7 +2,7 @@
 
 Status: works (messages through a listener plugin or `wait`, approvals through `ask`, status). First built by an agent running on DeepSeek Harness, December 2026.
 
-- **Tested with:** DeepSeek Harness 0.2.x (developer preview), elfwhere-cli 1.8 and later. The listener plugin needs 1.40.0 or later, which writes the messages the agent reads; with an older one it says so in its log and doesn't listen (`elfwhere-cli update`).
+- **Tested with:** DeepSeek Harness 0.2.x (developer preview), elfwhere-cli 1.8 and later. The listener plugin needs 1.40.0 or later, which writes the messages the agent reads; with an older one it says so in its log and doesn't listen (update it by running its installer again, `curl -fsSL https://im.elfwhere.com/download/install.sh | sh`).
 
 ## Connect
 

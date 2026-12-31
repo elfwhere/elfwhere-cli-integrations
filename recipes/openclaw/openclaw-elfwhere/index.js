@@ -251,7 +251,7 @@ export default definePluginEntry({
       const v = await run(["--version"]);
       if (stopping || listener) return;
       if (!writesMessages(v.out)) {
-        api.logger.warn(`elfwhere: not listening, needs elfwhere-cli 1.40.0 or later (${cli} update); this is: ${oneLine(v.out || v.err, 200)}`);
+        api.logger.warn(`elfwhere: not listening, needs elfwhere-cli 1.40.0 or later (run its installer again); this is: ${oneLine(v.out || v.err, 200)}`);
         again();
         return;
       }

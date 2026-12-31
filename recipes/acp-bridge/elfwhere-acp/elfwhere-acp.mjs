@@ -542,7 +542,7 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
       const v = await run(["--version"]);
       if (stopping) break;
       if (!writesMessages(v.out)) {
-        log(`not listening: needs elfwhere-cli 1.40.0 or later (${o.cli} update), this is:`, oneLine(v.out || v.err, 200));
+        log("not listening: needs elfwhere-cli 1.40.0 or later (run its installer again), this is:", oneLine(v.out || v.err, 200));
         await again();
         continue;
       }

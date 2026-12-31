@@ -105,8 +105,8 @@ class ElfwhereAdapter(BasePlatformAdapter):
                 # Before it listens: what an older one hears is marked read, and lost here
                 _, out, err = await self._cli("--version", timeout=20)
                 if not writes_messages(out):
-                    logger.error("Elfwhere: not listening, needs elfwhere-cli 1.40.0 or later (%s update); this is: %s",
-                                 self.cli, one_line(out or err, 200))
+                    logger.error("Elfwhere: not listening, needs elfwhere-cli 1.40.0 or later (run its installer again); this is: %s",
+                                 one_line(out or err, 200))
                     await self._again()
                     continue
                 self._proc = await asyncio.create_subprocess_exec(

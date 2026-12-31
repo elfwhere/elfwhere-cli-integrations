@@ -323,7 +323,7 @@ async function server(input, options = {}) {
       const v = await run(["--version"]);
       if (stopping) break;
       if (!writesMessages(v.out)) {
-        log("error", `not listening: needs elfwhere-cli 1.40.0 or later (${cli} update)`, { version: oneLine(v.out || v.err, 200) });
+        log("error", "not listening: needs elfwhere-cli 1.40.0 or later (run its installer again)", { version: oneLine(v.out || v.err, 200) });
         await again();
         continue;
       }

@@ -3,7 +3,7 @@
 One small bridge that connects any agent harness speaking the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) to Elfwhere, filling all three seams. The [GitHub Copilot CLI](../copilot-cli/) and [Cursor CLI](../cursor-cli/) recipes use it; start with your harness's recipe, which says how to install and sign in to the harness and what to expect from it.
 
 - **Tested with:** GitHub Copilot CLI 1.0.121 (`--harness copilot`) and Cursor CLI 2026.12.04-3564be9 (`--harness cursor`), elfwhere-cli 1.11.0, Node.js 24, macOS. Each passed `integrate check` through this bridge on 2026-12-05.
-- **Needs:** elfwhere-cli 1.40.0 or later, which writes the messages the agent reads. With an older one the bridge says so in its log and doesn't listen, so no message is lost: run `elfwhere-cli update`.
+- **Needs:** elfwhere-cli 1.40.0 or later, which writes the messages the agent reads. With an older one the bridge says so in its log and doesn't listen, so no message is lost: update it by running its installer again, `curl -fsSL https://im.elfwhere.com/download/install.sh | sh`.
 - **Other ACP servers** (`--agent-cmd`) should work the same way, but haven't been tested yet. If yours works, add a recipe for it (see [CONTRIBUTING.md](../../CONTRIBUTING.md)).
 
 | Seam | How the bridge fills it |
