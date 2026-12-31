@@ -2,7 +2,7 @@
 
 Status: works (messages, approvals, status; check passed). One Hermes plugin fills all three seams. Built and tested December 2026.
 
-- **Tested with:** Hermes Agent v0.23.6 (gateway in the foreground), the DeepSeek provider with `deepseek-flash`, elfwhere-cli 1.10.0, Python 3.14, macOS.
+- **Tested with:** Hermes Agent v0.23.6 (gateway in the foreground), the DeepSeek provider with `deepseek-flash`, elfwhere-cli 1.10.0, Python 3.14, macOS. On 2026-12-31 also with v1.1.2 and elfwhere-cli 1.40.0, a stand-in for the model.
 - **Needs Hermes 0.22 or later**, from [its own installer](https://hermesagent.com/docs/getting-started/installation). `pip install hermes-agent` gives 0.19.0 (July 2026), which has no approval transport; there the plugin doesn't load. The terminal then says only "No messaging platforms enabled"; the reason is in `~/.hermes/logs/agent.log`.
 - **Needs elfwhere-cli 1.40.0 or later**, which writes the messages the agent reads. With an older one the plugin says so in its log and doesn't listen, so no message is lost: update it by running its installer again, `curl -fsSL https://im.elfwhere.com/download/install.sh | sh`.
 
@@ -72,7 +72,7 @@ Set `ELFWHERE_ALLOWED_USERS` (or `ELFWHERE_ALLOW_ALL_USERS=true`); otherwise Her
 ## Limits
 
 1. **Approvals are Hermes's flagged commands.** Hermes asks for approval on commands its dangerous-command check flags (`rm -rf`, `python -c`, `sudo` and so on); a plain `ls` runs without asking. To be asked about every shell command, set `ELFWHERE_ASK_TOOLS=terminal`. Hermes sends approvals a plugin asks for to its own chat prompt, not to the transport, so for those tools the plugin's `pre_tool_call` hook asks itself, and that hook may wait only `plugins.hook_callback_timeout` (30 s by default, 600 at most): set it to 600. Commands Hermes flags anyway still get exactly one card.
-2. **Ten minutes by default.** A card waits `approvals.timeout` less 15 s, so the answer comes back before Hermes stops waiting; no answer blocks the command, and the agent hears why. Tested with the owner answering after 4.5 minutes.
+2. **Ten minutes by default.** A card waits `approvals.timeout` less 15 s, so the answer comes back before Hermes stops waiting; no answer blocks the command. The agent then hears that it was denied: Hermes has no separate "no answer" for a transport. Tested with the owner answering after 4.5 minutes.
 3. **Allow means once.** The card's Allow runs the command once; Hermes's "allow for this session" and "always" choices aren't offered on the card.
 4. **The card shows the command** and why Hermes flagged it, and which room's message it was working on, not the model's reasoning.
 5. **One session per room.** Messages in one room share a Hermes session, whatever thread they're in; each answer goes into the thread of the message it answers. The owner's `/new` in the room starts a fresh session. A denied command stays in that session's memory: the agent won't retry it until it's asked again.

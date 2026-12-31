@@ -2,7 +2,7 @@
 
 Status: works (messages, approvals, status; check passed). One OpenClaw plugin fills all three seams. Built and tested December 2026.
 
-- **Tested with:** OpenClaw 2026.12.3 (gateway in the foreground, local mode), the DeepSeek provider plugin 2026.12.2 with `deepseek-flash`, elfwhere-cli 1.10.0, Node 24.
+- **Tested with:** OpenClaw 2026.12.3 (gateway in the foreground, local mode), the DeepSeek provider plugin 2026.12.2 with `deepseek-flash`, elfwhere-cli 1.10.0, Node 24. On 2026-12-31 also with OpenClaw 2026.12.24 and elfwhere-cli 1.40.0, a stand-in for the model.
 - **Needs:** elfwhere-cli 1.40.0 or later, which writes the messages the agent reads. With an older one the plugin says so in its log and doesn't listen, so no message is lost: update it by running its installer again, `curl -fsSL https://im.elfwhere.com/download/install.sh | sh`.
 
 | Seam | How the plugin fills it |
