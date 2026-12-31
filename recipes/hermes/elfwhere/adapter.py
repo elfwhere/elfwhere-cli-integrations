@@ -22,9 +22,22 @@ logger = logging.getLogger(__name__)
 LISTEN_MODES = {"timeline", "mentions", "all"}
 RESTART_DELAY_S = 5.0
 MAX_DELAY_S = 300.0
+EVENT_FIELDS = {f.name for f in dataclasses.fields(MessageEvent)}
 # Hermes's own commands (/new, /stop …) are for Hermes, not for its agent
 COMMAND = re.compile(r"/[A-Za-z][\w-]*(\s|$)")
-EVENT_FIELDS = {f.name for f in dataclasses.fields(MessageEvent)}
+
+
+def is_command(msg: dict[str, Any]) -> bool:
+    """One of Hermes's own commands (/new), which it needs as typed. Only from
+    the agent's owner, and only words on one line: Hermes gives a word it doesn't
+    know to the agent, which then can't tell whose it is or what came with it."""
+    typed = str(msg.get("text") or "")
+    return (
+        msg.get("from_owner") is True
+        and "\n" not in typed
+        and not (msg.get("file") or msg.get("files") or msg.get("forwarded"))
+        and COMMAND.match(typed) is not None
+    )
 
 
 class ElfwhereAdapter(BasePlatformAdapter):
@@ -169,15 +182,19 @@ class ElfwhereAdapter(BasePlatformAdapter):
         room_name = str(msg.get("room_name") or room.get("name") or room_id)
         typed = str(msg.get("text") or "")
         known: dict[str, Any] = {}
-        if COMMAND.match(typed):
+        telling = False
+        if is_command(msg):
             text = typed
+            # A word Hermes doesn't know goes on to the agent
+            if "channel_prompt" in EVENT_FIELDS:
+                known["channel_prompt"] = self._help or None
         else:
             parts = [*self._notices.pop("", []), *self._notices.pop(room_id, []), str(msg["xml"])]
             if "channel_prompt" in EVENT_FIELDS:
                 known["channel_prompt"] = self._help or None
             elif self._help and room_id not in self._told:
                 parts.insert(0, self._help)
-                self._told.add(room_id)
+                telling = True
             if "typed_text" in EVENT_FIELDS:
                 known["typed_text"] = typed
             text = "\n\n".join(parts)
@@ -202,6 +219,8 @@ class ElfwhereAdapter(BasePlatformAdapter):
                 **known,
             )
         )
+        if telling:
+            self._told.add(room_id)
 
     # ---- sending ------------------------------------------------------------
 

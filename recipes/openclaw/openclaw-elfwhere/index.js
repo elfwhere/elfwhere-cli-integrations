@@ -179,6 +179,7 @@ export default definePluginEntry({
         return;
       }
       const room = batch[batch.length - 1].room_id;
+      const telling = !told && help;
       const body = {
         name: "Elfwhere",
         agentId,
@@ -186,17 +187,16 @@ export default definePluginEntry({
         sessionMode: "persistent",
         deliver: false,
         waitForCompletion: true,
-        message: [told ? "" : help, HOW_TO_REPLY, ...notices.splice(0), ...batch.map((m) => m.xml)]
+        message: [telling, HOW_TO_REPLY, ...notices.splice(0), ...batch.map((m) => m.xml)]
           .filter(Boolean)
           .join("\n\n"),
       };
-      told = true;
       const key = `elfwhere-${batch.map((m) => m.event_id).join(",")}`.slice(0, 200);
       // 3. Status: working while the turn runs, done when it ends, where
       // the message came from (the turn hooks would need conversation access)
       await setStatus("working", room);
       try {
-        await post(url, token, key, body);
+        if ((await post(url, token, key, body)) && telling) told = true;
       } finally {
         setStatus("done", room);
       }
@@ -214,7 +214,7 @@ export default definePluginEntry({
             },
             body: JSON.stringify(body),
           });
-          if (res.ok) return;
+          if (res.ok) return true;
           const text = await res.text().catch(() => "");
           api.logger.warn(`elfwhere: /hooks/agent answered ${res.status} ${oneLine(text, 200)}`);
           if (res.status === 400 || res.status === 401 || res.status === 404) return;

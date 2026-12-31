@@ -495,13 +495,14 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
       r.renewed = Date.now();
       const sessionId = await ensureSession(roomId, r);
       const parts = [...notices.splice(0), ...r.notices.splice(0), ...batch.map((m) => m.xml)];
-      if (help && r.told !== sessionId) parts.unshift(help);
-      r.told = sessionId;
+      const telling = r.told !== sessionId && help;
+      if (telling) parts.unshift(help);
       r.answer = new Answer();
       const res = await (await harness()).request("session/prompt", {
         sessionId,
         prompt: [{ type: "text", text: promptText(parts) }],
       });
+      if (telling) r.told = sessionId;
       reply = r.answer.final();
       // Text written before the rejected call ("I'll run it") isn't an answer
       const stale = r.answer.afterTool;
@@ -529,7 +530,12 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
   // ---- listen ----
   let listenChild = null;
   let failures = 0;
-  const again = () => new Promise((res) => setTimeout(res, restartDelay(failures++)));
+  let wake = null; // ends the wait at once when it stops
+  const again = () =>
+    new Promise((res) => {
+      const timer = setTimeout(res, restartDelay(failures++));
+      wake = () => (clearTimeout(timer), res());
+    });
   const listen = async () => {
     while (!stopping) {
       // Before it listens: what an older one hears is marked read, and lost here
@@ -578,6 +584,7 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
 
   const stop = () => {
     stopping = true;
+    wake?.();
     for (const c of asking) c.kill("SIGTERM");
     listenChild?.kill("SIGTERM");
     acp?.child.kill("SIGTERM");

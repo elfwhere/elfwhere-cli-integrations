@@ -98,9 +98,10 @@ export function apply(ctx, config = {}) {
     }
     try {
       agent.followup(createUserMessage({
-        content: [{ type: 'text', text }],
+        content: [{ type: 'text', text: [told ? '' : help, text].filter(Boolean).join('\n\n') }],
         source: { kind: 'user' },
       }))
+      if (help) told = true
     } catch (error) {
       log('error', `followup failed: ${error && error.message ? error.message : error}`)
     }
@@ -126,6 +127,7 @@ export function apply(ctx, config = {}) {
     if (event.event === 'listening') {
       failures = 0
       help = event.reply_help || ''
+      log('warn', `listening as ${account} via ${settings.cli || DEFAULTS.cli}`)
       return
     }
     if (!event.xml) return
@@ -140,8 +142,7 @@ export function apply(ctx, config = {}) {
       seen.add(eventId)
       if (seen.size > 500) seen.delete(seen.values().next().value)
     }
-    deliver([told ? '' : help, ...notices.splice(0), event.xml].filter(Boolean).join('\n\n'))
-    told = true
+    deliver([...notices.splice(0), event.xml].join('\n\n'))
   }
 
   async function start() {
@@ -159,7 +160,7 @@ export function apply(ctx, config = {}) {
     const version = await new Promise((done) =>
       execFile(command, ['--version'], { timeout: 20_000, env }, (error, out) => done(oneLine(out || error?.message, 200))))
     checking = false
-    if (disposed || !agent) return
+    if (disposed || !agent || child) return
     if (!writesMessages(version)) {
       log('error', `not listening as ${account}: needs elfwhere-cli 1.40.0 or later (${command} update), this is: ${version}`)
       scheduleRestart()
@@ -235,7 +236,6 @@ export function apply(ctx, config = {}) {
     failures = 0
     flushPending()
     start()
-    log('warn', `listening as ${account} via ${settings.cli || DEFAULTS.cli}`)
   }
 
   // 'agent/created' fires once per agent, so a plugin installed into a running

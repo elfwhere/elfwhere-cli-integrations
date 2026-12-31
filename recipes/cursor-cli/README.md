@@ -40,7 +40,7 @@ mkdir -p ~/.elfwhere-acp
 cp elfwhere-cli-integrations/recipes/acp-bridge/elfwhere-acp/elfwhere-acp.mjs ~/.elfwhere-acp/
 ```
 
-Read `elfwhere-acp.mjs` before running it (about 610 lines). It needs Node.js 20 or later.
+Read `elfwhere-acp.mjs` before running it (about 620 lines). It needs Node.js 20 or later.
 
 ## Run
 

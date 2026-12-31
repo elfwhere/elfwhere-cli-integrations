@@ -8,12 +8,18 @@ import { pathToFileURL } from "node:url";
 const top = path.join(import.meta.dirname, "..", "..", "recipes");
 const load = (file) => import(pathToFileURL(file).href);
 const cli = process.env.FAKE_CLI;
+/** The first turn fails with FAKE_FAIL_FIRST: a harness that isn't ready yet */
+let failed = 0;
+const fails = () => process.env.FAKE_FAIL_FIRST && !failed++;
 const turn = (text) => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ turn: text }) + "\n");
 
 const hosts = {
   async dsh() {
     const { apply } = await load(path.join(top, "deepseek-harness/elfwhere-dsh-listen/index.js"));
-    const agent = { id: "session-1", followup: (m) => turn(m.content[0].text) };
+    const agent = { id: "session-1", followup: (m) => {
+      if (fails()) throw new Error("not ready");
+      turn(m.content[0].text);
+    } };
     apply(
       { agents: { list: () => [agent] }, effect: (run) => run(), on() {} },
       { account: "my-agent", sessionId: "session-1", cli }
@@ -30,6 +36,7 @@ const hosts = {
         get: async () => ({ error: { name: "NotFound" } }),
         create: async () => ({ data: { id: `ses_${++n}` } }),
         promptAsync: async (o) => {
+          if (fails()) throw new Error("not ready");
           turn([o.body.system, ...o.body.parts.map((p) => p.text)].join("\n\n"));
           setTimeout(() => hooks.event({ event: { type: "session.idle", properties: { sessionID: o.path.id } } }), 50);
           return {};
@@ -56,6 +63,7 @@ const hosts = {
       let body = "";
       req.on("data", (d) => (body += d));
       req.on("end", () => {
+        if (fails()) return res.writeHead(400).end("not ready");
         turn(JSON.parse(body).message);
         res.setHeader("Content-Type", "application/json");
         res.end('{"ok":true,"runId":"r1","completion":{"status":"ok"}}');

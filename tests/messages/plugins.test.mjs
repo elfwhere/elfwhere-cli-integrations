@@ -38,7 +38,7 @@ const PLUGINS = {
 };
 
 /** Runs a plugin on these lines until `enough` or `ms`; what was logged */
-async function play(plugin, { said = lines, version = "1.40.0", enough = () => false, ms = 1500 } = {}) {
+async function play(plugin, { said = lines, version = "1.40.0", more = {}, enough = () => false, ms = 1500 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "elfwhere-messages-"));
   const file = path.join(dir, "log.jsonl");
   fs.writeFileSync(file, "");
@@ -58,6 +58,7 @@ async function play(plugin, { said = lines, version = "1.40.0", enough = () => f
     CODEX_THREAD_ID: "outer",
     PYTHONDONTWRITEBYTECODE: "1",
     ...plugin.env,
+    ...more,
   };
   for (const k of ["ELFWHERE_SESSION", "DSH_SESSION_ID"]) delete env[k];
   let err = "";
@@ -96,6 +97,14 @@ for (const [name, plugin] of Object.entries(PLUGINS))
       assert.deepEqual(turns, []);
     });
 
+    test("a first turn that fails doesn't count as told what the messages mean", async () => {
+      // Two in one room, so in one session
+      const said = [lines[0], ...lines.filter((_, i) => messages.slice(-2).includes(samples[i]))];
+      const { turns, err } = await play(plugin, { said, more: { FAKE_FAIL_FIRST: "1" }, enough: (l) => l.some((e) => e.turn), ms: 15_000 });
+      assert.ok(turns[0]?.includes(plugin.help), `${err}\n${turns}`);
+      assert.match(turns[0], /<elfwhere-message/);
+    });
+
     test("an older CLI isn't listened to, or its messages would be lost", async () => {
       const { turns, calls, err } = await play(plugin, { version: "1.39.0" });
       assert.ok(calls.some((c) => c.args.includes("--version")), "it asks the version");
@@ -113,8 +122,33 @@ for (const [name, plugin] of Object.entries(PLUGINS))
     });
   });
 
-test("Hermes: its own commands reach it as they were typed", { skip: PLUGINS.Hermes.skip }, async () => {
-  const command = { ...messages[2], text: "/new", xml: messages[2].xml.replace("What do you make of this?", "/new") };
-  const { turns } = await play(PLUGINS.Hermes, { said: [lines[0], JSON.stringify(command)], enough: (l) => l.some((e) => e.turn), ms: 15_000 });
-  assert.deepEqual(turns, ["/new"]);
+describe("Hermes: its own commands", { concurrency: true, skip: PLUGINS.Hermes.skip }, () => {
+  /** What the agent gets for a direct message from its owner, or as changed */
+  const typed = async (text, more = {}) => {
+    const { forwarded, ...plain } = messages.at(-1);
+    const xml = plain.xml.replace("What do you make of this?", text).replace(/<forwarded.*<\/forwarded>\n/, "");
+    const line = { ...plain, text, xml, ...more };
+    if (more.from_owner === false) line.xml = xml.replace('from_owner="true"', 'from_owner="false"');
+    const { turns } = await play(PLUGINS.Hermes, { said: [lines[0], JSON.stringify(line)], enough: (l) => l.some((e) => e.turn), ms: 15_000 });
+    return { read: turns[0], line };
+  };
+
+  test("reach it as the owner typed them", async () => {
+    // Also the rules: a word it doesn't know goes on to the agent
+    assert.equal((await typed("/new")).read, `${first.message_help}\n\n/new`);
+  });
+
+  // Hermes gives an unknown command to the agent, which wouldn't know whose
+  // words they are (Ant, 2026-12-31)
+  for (const [what, text, more] of [
+    ["someone else's", "/new", { from_owner: false }],
+    ["with a file", "/new", { file: { name: "a.txt" } }],
+    ["with forwarded words", "/new", { forwarded: { text: "hi" } }],
+    ["on several lines", "/tmp is full\nCan you look?", {}],
+    ["a path", "/tmp/log is full", {}],
+  ])
+    test(`not ${what}: the whole message goes to the agent`, async () => {
+      const { read, line } = await typed(text, more);
+      assert.ok(read.endsWith(line.xml), read);
+    });
 });

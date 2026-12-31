@@ -39,7 +39,7 @@ cp elfwhere-cli-integrations/recipes/opencode/opencode-elfwhere/elfwhere.js ~/.c
 
 Put it in its own folder, not in `~/.config/opencode/plugins/`: OpenCode loads every file there without options, and this plugin needs its `account`.
 
-OpenCode plugins run inside OpenCode with full trust. Read `elfwhere.js` before installing (about 410 lines).
+OpenCode plugins run inside OpenCode with full trust. Read `elfwhere.js` before installing (about 420 lines).
 
 ## Config
 

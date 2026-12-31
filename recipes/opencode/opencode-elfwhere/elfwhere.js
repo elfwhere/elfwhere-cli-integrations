@@ -285,6 +285,7 @@ async function server(input, options = {}) {
       log("error", "couldn't start a turn", { error: String(e) });
       r.busy = false;
       await run(["status", "idle", `--room=${roomID}`]);
+      startTurn(roomID); // what came meanwhile
     }
   };
 
@@ -310,7 +311,12 @@ async function server(input, options = {}) {
   let stopping = false;
   let listenChild = null;
   let failures = 0;
-  const again = () => new Promise((res) => setTimeout(res, restartDelay(failures++)));
+  let wake = null; // ends the wait at once when it stops
+  const again = () =>
+    new Promise((res) => {
+      const timer = setTimeout(res, restartDelay(failures++));
+      wake = () => (clearTimeout(timer), res());
+    });
   const listen = async () => {
     while (!stopping) {
       // Before it listens: what an older one hears is marked read, and lost here
@@ -398,6 +404,7 @@ async function server(input, options = {}) {
     },
     dispose: async () => {
       stopping = true;
+      wake?.();
       for (const child of asking.values()) child.kill("SIGTERM");
       asking.clear();
       listenChild?.kill("SIGTERM");

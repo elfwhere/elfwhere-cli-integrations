@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Answer, HARNESSES, refusal, card, oneLine, options, outcome, parseLine, promptText, PREAMBLE, restartDelay, writesMessages } from "../elfwhere-acp.mjs";
+import { Answer, bridge, HARNESSES, refusal, card, oneLine, options, outcome, parseLine, promptText, PREAMBLE, restartDelay, writesMessages } from "../elfwhere-acp.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE = path.join(here, "..", "elfwhere-acp.mjs");
@@ -410,6 +410,16 @@ test("--agent-cmd runs any ACP server, with no harness _meta", async () => {
   } finally {
     await b.stop();
   }
+});
+
+test("stopped while it waits to try again, it ends at once", { timeout: 3000 }, async () => {
+  const said = [];
+  const o = options(["--account", "a1", "--agent-cmd", "true", "--cli", "true"], {});
+  const b = bridge(o, { log: (...a) => said.push(a.join(" ")) });
+  const ended = b.start();
+  while (!said.some((s) => s.startsWith("not listening"))) await new Promise((r) => setTimeout(r, 20));
+  b.stop();
+  await ended;
 });
 
 test("without a harness it says so and exits 64", async () => {

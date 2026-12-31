@@ -212,6 +212,20 @@ test("a message becomes a prompt; idle sends the answer into its thread", async 
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "opencode", "elfwhere", "agent.json"), "utf8")), { "!room": "ses_1" });
 });
 
+test("disposed while it waits to try again, nothing keeps the process", { skip: !unix, timeout: 5000 }, async (t) => {
+  const code = `
+    const { default: plugin } = await import(${JSON.stringify(new URL("../elfwhere.js", import.meta.url).href)});
+    let said;
+    const waits = new Promise((r) => (said = r));
+    const client = { app: { log: async (o) => o.body.message.startsWith("not listening") && said() } };
+    const hooks = await plugin.server({ client, directory: "/w" }, { account: "a1", cli: "true" });
+    await waits;
+    await hooks.dispose();`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: "ignore" });
+  t.after(() => child.kill());
+  assert.equal(await new Promise((r) => child.on("close", r)), 0);
+});
+
 test("a second project in the same process doesn't listen again", async (t) => {
   const { cli, client, seen } = setup(t);
   const a = await plugin.server({ client, directory: "/a" }, { account: "agent", cli: cli.script });

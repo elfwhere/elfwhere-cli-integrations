@@ -69,7 +69,12 @@ from elfwhere.adapter import ElfwhereAdapter  # noqa: E402
 async def main():
     adapter = ElfwhereAdapter(types.SimpleNamespace(extra={"account": "my-agent", "cli": os.environ["FAKE_CLI"]}))
 
+    failed = []
+
     async def turn(event):
+        if os.environ.get("FAKE_FAIL_FIRST") and not failed:
+            failed.append(event)
+            raise RuntimeError("not ready")
         given = "\n\n".join(filter(None, [getattr(event, "channel_prompt", None), event.text]))
         with open(os.environ["FAKE_LOG"], "a") as log:
             log.write(json.dumps({"turn": given, "command": event.text.startswith("/")}) + "\n")
