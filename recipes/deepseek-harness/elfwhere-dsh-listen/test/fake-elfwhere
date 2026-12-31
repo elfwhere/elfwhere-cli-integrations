@@ -1,12 +1,18 @@
 #!/bin/sh
-# message + thread where + file-only + card answer, then exit to exercise restart.
-echo "$(date +%s)" >> /tmp/elfwhere-fake-starts
+# Two messages, a reaction and one more message; then it exits,
+# to try the restart. `room` is the account (--as NAME).
+[ "$1" = --version ] && echo "elfwhere-cli-dev 1.40.0 (build abc123)" && exit
+[ -n "$FAKE_STARTS" ] && echo "$(date +%s)" >> "$FAKE_STARTS"
 echo "session ${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-$DSH_SESSION_ID}}" >&2
-printf '%s\n' '{"event":"message","event_id":"$e1","room_id":"!r1","room_name":"Room","sender_name":"Tester","text":"first"}'
+say() {
+  printf '%s\n' "{\"event\":\"message\",\"event_id\":\"\$$2\",\"room_id\":\"!r1\",\"text\":\"$3\",\"xml\":\"<elfwhere-message room=\\\"$1\\\"><text>$3</text></elfwhere-message>\"}"
+}
+printf '%s\n' '{"event":"listening","rooms":[],"reply_help":"HOW TO REPLY"}'
+say "$2" e1 first
 sleep 0.1
-printf '%s\n' '{"event":"message","event_id":"$e2","room_id":"!r1","room_name":"Room","sender_name":"Tester","where":{"in":"thread","thread_id":"$t1","thread_preview":"hello"},"text":"second"}'
+say "$2" e2 second
 sleep 0.1
-printf '%s\n' '{"event":"message","event_id":"$e3","room_id":"!r1","room_name":"Room","sender_name":"Tester","file":{"name":"spec.pdf","bytes":123}}'
+printf '%s\n' '{"event":"reaction","room_id":"!r1","xml":"<elfwhere-reaction/>"}'
+say "$2" e3 third
 sleep 0.1
-printf '%s\n' '{"kind":"answer","event_id":"$a1","text":"card answer"}'
 exit 1

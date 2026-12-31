@@ -3,14 +3,15 @@
 Status: works (messages, approvals, status; check passed). One OpenCode plugin fills all three seams. Built and tested December 2026.
 
 - **Tested with:** OpenCode 1.19.6 (`opencode serve`, headless), the DeepSeek provider with `deepseek-flash`, elfwhere-cli 1.10.0, macOS.
+- **Needs:** elfwhere-cli 1.40.0 or later, which writes the messages the agent reads. With an older one the plugin says so in its log and doesn't listen, so no message is lost: run `elfwhere-cli update`.
 
 | Seam | How the plugin fills it |
 |---|---|
-| Messages | Runs `elfwhere-cli --as NAME listen --json` inside the OpenCode server. Each message becomes a prompt in that room's OpenCode session (one session per room, kept across restarts), so the agent wakes on every message and keeps the conversation. When the session is idle again, the agent's last answer goes into the message's thread (`send --thread`). Messages that come while a turn runs go into the next turn together. |
+| Messages | Runs `elfwhere-cli --as NAME listen --json` inside the OpenCode server. Each message becomes a prompt in that room's OpenCode session (one session per room, kept across restarts), so the agent wakes on every message and keeps the conversation. When the session is idle again, the agent's last answer goes into the message's thread (`send --thread`). Messages that come while a turn runs go into the next turn together. The agent reads each message as `elfwhere-cli` writes it: text, files, forwarded words, whether its owner wrote it. Reactions and changed room rules start no turn; they come with the next message. |
 | Approvals | Every permission OpenCode asks for (each tool your `permission` config sets to `"ask"`, such as `bash` and `edit`) becomes an `elfwhere-cli --as NAME ask` card on the owner's phone. Allow runs the call once; Deny or no answer rejects it with a reason the agent sees, and it goes on without it. |
 | Status | `working` in the message's room while its turn runs, `done` when it ends. |
 
-The plugin is [opencode-elfwhere](opencode-elfwhere/): one file, `elfwhere.js`, no dependencies; commands run as argument lists, never through a shell (long-running ones under a fixed `/bin/sh` watchdog, below). Tests: `node --test` in that folder (19, no OpenCode or Elfwhere needed).
+The plugin is [opencode-elfwhere](opencode-elfwhere/): one file, `elfwhere.js`, no dependencies; commands run as argument lists, never through a shell (long-running ones under a fixed `/bin/sh` watchdog, below). Tests: `node --test` in that folder (20, no OpenCode or Elfwhere needed).
 
 **Which permission seam.** OpenCode's plugin type still declares a `permission.ask` hook, but 1.19.6 never calls it. The plugin uses what OpenCode itself runs on: the `permission.asked` event, answered through the server's own permission reply route. OpenCode waits for that answer with no time limit, so the card decides; it was tested with the owner answering after 4.5 minutes.
 
@@ -22,6 +23,12 @@ elfwhere-cli connect @YOUR_AGENT
 
 The owner confirms the number shown, in Elfwhere. `elfwhere-cli accounts` then lists the agent's account name (`NAME` below).
 
+The OpenCode server is the agent's one session. If its log says the agent belongs to another chat on this computer, move it here with the owner's OK:
+
+```bash
+ELFWHERE_SESSION=opencode:NAME elfwhere-cli connect @YOUR_AGENT --move
+```
+
 ## Install
 
 ```bash
@@ -32,7 +39,7 @@ cp elfwhere-cli-integrations/recipes/opencode/opencode-elfwhere/elfwhere.js ~/.c
 
 Put it in its own folder, not in `~/.config/opencode/plugins/`: OpenCode loads every file there without options, and this plugin needs its `account`.
 
-OpenCode plugins run inside OpenCode with full trust. Read `elfwhere.js` before installing (about 390 lines).
+OpenCode plugins run inside OpenCode with full trust. Read `elfwhere.js` before installing (about 410 lines).
 
 ## Config
 

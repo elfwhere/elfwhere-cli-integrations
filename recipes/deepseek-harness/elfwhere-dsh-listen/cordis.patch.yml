@@ -9,4 +9,3 @@
         cli: elfwhere-cli
         extraArgs: ['--mentions']
         restartDelayMs: 3000
-        includeContext: true

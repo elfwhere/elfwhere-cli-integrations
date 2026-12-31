@@ -1,5 +1,5 @@
 name: elfwhere
-version: 1.0.0
+version: 1.1.0
 description: >
   Elfwhere for Hermes Agent: messages from Elfwhere wake the agent and its
   answers go back to the message's thread, approvals go to the owner's phone,

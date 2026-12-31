@@ -172,6 +172,14 @@ async function answerBoth(config, card, signal, next) {
   }
 }
 
+/** The CLI looks at an outer Claude Code or Codex chat's session first */
+function cliEnv(sessionId) {
+  const env = { ...process.env, DSH_SESSION_ID: sessionId }
+  delete env.CLAUDE_CODE_SESSION_ID
+  delete env.CODEX_THREAD_ID
+  return env
+}
+
 function askElfwhere(config, card, signal) {
   return new Promise((resolve) => {
     let settled = false
@@ -203,7 +211,7 @@ function askElfwhere(config, card, signal) {
           '--details', card.details,
           '--timeout', String(config.timeoutSeconds),
         ],
-        { stdio: ['ignore', 'ignore', 'pipe'], env: process.env },
+        { stdio: ['ignore', 'ignore', 'pipe'], env: cliEnv(config.sessionId) },
       )
     } catch (error) {
       console.error(`elfwhere-approval: cannot start ${config.cli}: ${error instanceof Error ? error.message : String(error)}`)

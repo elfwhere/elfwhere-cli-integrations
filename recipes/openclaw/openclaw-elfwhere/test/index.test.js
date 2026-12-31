@@ -47,6 +47,7 @@ let stdin = null;
 if (args.includes("--text-file")) stdin = fs.readFileSync(0, "utf8");
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, stdin }) + "\\n");
 const cmd = args[2];
+if (cmd === "--version") { console.log("elfwhere-cli 1.40.0"); process.exit(0); }
 if (cmd === "ask") process.exit(Number(process.env.FAKE_ASK_EXIT ?? 0));
 if (cmd === "send") { console.log("Sent: $sent1"); process.exit(0); }
 if (cmd === "listen") {
@@ -176,7 +177,7 @@ test("each Elfwhere message becomes a turn through /hooks/agent, with status aro
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const port = server.address().port;
   process.env.FAKE_LISTEN = [
-    JSON.stringify({ event: "listening", rooms: [] }),
+    JSON.stringify({ event: "listening", rooms: [], message_help: "WHAT THEY MEAN" }),
     JSON.stringify({
       event: "message",
       event_id: "$m1",
@@ -186,6 +187,7 @@ test("each Elfwhere message becomes a turn through /hooks/agent, with status aro
       sender_name: "Owner",
       delivery_reason: "direct message",
       text: "What is 2+3?",
+      xml: '<elfwhere-message event_id="$m1"><text>What is 2+3?</text></elfwhere-message>',
     }),
   ].join("\n");
   const { hooks } = load(
@@ -207,8 +209,8 @@ test("each Elfwhere message becomes a turn through /hooks/agent, with status aro
   assert.equal(body.sessionKey, "hook:elfwhere:my-agent");
   assert.equal(body.sessionMode, "persistent");
   assert.equal(body.deliver, false);
-  assert.match(body.message, /event_id: \$m1/);
-  assert.match(body.message, /What is 2\+3\?/);
+  assert.ok(body.message.startsWith("WHAT THEY MEAN\n\n"));
+  assert.ok(body.message.endsWith('\n\n<elfwhere-message event_id="$m1"><text>What is 2+3?</text></elfwhere-message>'));
   assert.match(body.message, /elfwhere_send/);
   const statuses = calls()
     .filter((c) => c.args[2] === "status")

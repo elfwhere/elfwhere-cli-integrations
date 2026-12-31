@@ -47,11 +47,16 @@ export default definePluginEntry({
       Math.floor(HOOK_BUDGET_MS / 1000) - 20
     );
     const sessionKey = `${SESSION_PREFIX}:${account}`;
+    // This is the agent's one session: the CLI refuses a second one. Not the
+    // session of a chat the Gateway was started from.
+    const env = { ...process.env, ELFWHERE_SESSION: process.env.ELFWHERE_SESSION || `openclaw:${account}` };
+    for (const k of ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "DSH_SESSION_ID"]) delete env[k];
 
     /** Runs elfwhere-cli; resolves with its exit code and output */
     const run = (args, { signal, input } = {}) =>
       new Promise((resolve) => {
         const child = spawn(cli, ["--as", account, ...args], {
+          env,
           stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
           signal,
         });
@@ -153,6 +158,11 @@ export default definePluginEntry({
     };
     const queue = [];
     let draining = false;
+    // Reactions, changed rules…: they go along with the next message
+    const notices = [];
+    let help = ""; // what the messages mean, told once
+    let told = false;
+    let failures = 0;
 
     const hookTarget = () => {
       const conf = api.config ?? {};
@@ -176,8 +186,11 @@ export default definePluginEntry({
         sessionMode: "persistent",
         deliver: false,
         waitForCompletion: true,
-        message: turnText(batch),
+        message: [told ? "" : help, HOW_TO_REPLY, ...notices.splice(0), ...batch.map((m) => m.xml)]
+          .filter(Boolean)
+          .join("\n\n"),
       };
+      told = true;
       const key = `elfwhere-${batch.map((m) => m.event_id).join(",")}`.slice(0, 200);
       // 3. Status: working while the turn runs, done when it ends, where
       // the message came from (the turn hooks would need conversation access)
@@ -226,9 +239,24 @@ export default definePluginEntry({
       }
     };
 
-    const startListener = () => {
+    // Longer each time it doesn't get to listen, up to 5 minutes
+    let timer = null;
+    const again = () => {
+      timer = setTimeout(startListener, Math.min(300_000, 5_000 * 2 ** failures++));
+    };
+
+    const startListener = async () => {
       if (stopping) return;
+      // Before it listens: what an older one hears is marked read, and lost here
+      const v = await run(["--version"]);
+      if (stopping || listener) return;
+      if (!writesMessages(v.out)) {
+        api.logger.warn(`elfwhere: not listening, needs elfwhere-cli 1.40.0 or later (${cli} update); this is: ${oneLine(v.out || v.err, 200)}`);
+        again();
+        return;
+      }
       const child = spawn(cli, ["--as", account, "listen", "--json"], {
+        env,
         stdio: ["ignore", "pipe", "pipe"],
       });
       listener = child;
@@ -239,7 +267,16 @@ export default definePluginEntry({
         } catch {
           return;
         }
-        if (m.event !== "message") return; // listening, reactions, notices
+        if (m.event === "listening") {
+          failures = 0;
+          help = m.message_help ?? "";
+        }
+        if (!m.xml) return;
+        if (m.event !== "message") {
+          notices.push(m.xml);
+          if (notices.length > 20) notices.shift();
+          return;
+        }
         queue.push(m);
         void drain();
       });
@@ -251,7 +288,7 @@ export default definePluginEntry({
         if (listener === child) listener = null;
         if (stopping) return;
         api.logger.warn(`elfwhere: listen ended (${code}); starting it again`);
-        setTimeout(startListener, 5_000);
+        again();
       });
     };
 
@@ -262,6 +299,7 @@ export default definePluginEntry({
       });
       api.on("gateway_stop", () => {
         stopping = true;
+        clearTimeout(timer);
         listener?.kill();
         listener = null;
       });
@@ -270,27 +308,14 @@ export default definePluginEntry({
   },
 });
 
-/** One agent turn's input for the messages that came */
-function turnText(batch) {
-  const parts = batch.map((m) => {
-    const head = [
-      `from: ${m.sender_name ?? m.sender} (${m.sender})`,
-      `room: ${m.room_name ?? ""} (${m.room_id})`,
-      `event_id: ${m.event_id}`,
-      m.thread_id ? `thread_id: ${m.thread_id}` : "",
-      m.delivery_reason ? `delivery_reason: ${m.delivery_reason}` : "",
-    ].filter(Boolean);
-    return `${head.join("\n")}\ntext:\n${m.text ?? ""}`;
-  });
-  return [
-    batch.length === 1
-      ? "A message came in Elfwhere."
-      : `${batch.length} messages came in Elfwhere.`,
-    "Answer with the elfwhere_send tool, passing the message's event_id as thread. If it needs no answer, answer nothing.",
-    "",
-    parts.join("\n\n---\n\n"),
-  ].join("\n");
+/** From 1.40.0 on the CLI writes each message itself, in `xml` */
+export function writesMessages(version) {
+  const [, major, minor] = (/(\d+)\.(\d+)\.\d+/.exec(version) ?? []).map(Number);
+  return major > 1 || (major === 1 && minor >= 40);
 }
+
+const HOW_TO_REPLY =
+  "Answer a message from Elfwhere with the elfwhere_send tool, passing its event_id as thread. If it needs no answer, answer nothing.";
 
 function oneLine(s, max) {
   const t = String(s ?? "").replace(/\s+/g, " ").trim();

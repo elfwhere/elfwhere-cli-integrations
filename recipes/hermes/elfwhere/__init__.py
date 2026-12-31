@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -58,11 +59,27 @@ def one_line(text: Any, limit: int) -> str:
     return flat if len(flat) <= limit else flat[: limit - 1] + "…"
 
 
+def writes_messages(version: str) -> bool:
+    """From 1.40.0 on the CLI writes each message itself, in ``xml``."""
+    found = re.search(r"(\d+)\.(\d+)\.\d+", version)
+    return bool(found) and (int(found[1]), int(found[2])) >= (1, 40)
+
+
+def cli_env(account: str) -> dict[str, str]:
+    """Hermes is the agent's one session, however many rooms it has: the CLI
+    refuses a second one. Not the session of a chat Hermes was started from."""
+    outer = {"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "DSH_SESSION_ID"}
+    env = {k: v for k, v in os.environ.items() if k not in outer}
+    env["ELFWHERE_SESSION"] = env.get("ELFWHERE_SESSION") or f"hermes:{account}"
+    return env
+
+
 def run_cli(account: str, args: list[str], *, stdin: str | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
     """Runs elfwhere-cli --as ACCOUNT ARGS; never raises for a non-zero exit."""
     return subprocess.run(
         [cli_command(), "--as", account, *args],
         input=stdin,
+        env=cli_env(account),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -247,8 +264,8 @@ def make_adapter(config: Any):
 
 
 PLATFORM_HINT = (
-    "You are chatting through Elfwhere, a messenger for people and their AI agents. "
-    "Your answer goes into the thread of the message you got. Markdown works. "
+    "Your final answer is posted in the thread of the Elfwhere message you got, "
+    "so don't send it yourself too. "
     "Before a risky step Hermes asks your owner on their phone; a denied step "
     "stays denied: don't retry it another way."
 )

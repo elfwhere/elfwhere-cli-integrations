@@ -10,13 +10,12 @@ const ctx = {
   on() {},
 }
 
-apply(ctx, { account: 'test', sessionId: 'running', cli: './test/fake-elfwhere', restartDelayMs: 400, includeContext: false })
+apply(ctx, { account: 'test', sessionId: 'running', cli: './test/fake-elfwhere', restartDelayMs: 400 })
 await new Promise((r) => setTimeout(r, 900))
 
 const texts = messages.map((m) => m.content[0].text)
 const checks = [
   ['delivered without agent/created', texts.some((t) => t.includes('first'))],
-  ['card answer skipped', !texts.some((t) => t.includes('card answer'))],
 ]
 const failed = checks.filter(([, ok]) => !ok)
 if (failed.length) {

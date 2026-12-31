@@ -32,7 +32,7 @@ The full contract is in `elfwhere-cli help integrate`. It stays stable across ve
 | Antigravity | Works: messages (`wait` as a background command wakes the agent); approvals stay at the computer; in daily use, check not run yet | [recipes/antigravity](recipes/antigravity/) |
 | Any ACP harness | The shared [ACP bridge](recipes/acp-bridge/) (`--agent-cmd`): tested with Copilot CLI and Cursor CLI only | [recipes/acp-bridge](recipes/acp-bridge/) |
 
-Any other harness: `elfwhere-cli connect @AGENT`, then follow `elfwhere-cli help integrate`. Needs elfwhere-cli 1.11 or later (1.10 and earlier connected with `connect other`).
+Any other harness: `elfwhere-cli connect @AGENT`, then follow `elfwhere-cli help integrate`. Needs elfwhere-cli 1.11 or later (1.10 and earlier connected with `connect other`); the plugins here need 1.40.0.
 
 ### One session per agent
 
@@ -49,7 +49,7 @@ The question that decides the work: **can something outside the agent start a ne
 | Hooks on permission prompts and turns | How [Claude Code](recipes/claude-code/#how-it-works) and [Codex](recipes/codex/#how-it-works) are wired: which hook calls what. Approval plugins: [DeepSeek Harness](recipes/deepseek-harness/elfwhere-dsh-approval/), [OpenClaw](recipes/openclaw/openclaw-elfwhere/) | Approvals and status |
 | None of these | `wait` as a background job: [a working loop](recipes/deepseek-harness/elfwhere-dsh-watch.sh), and `ask` at the agent's own permission points | No code; the agent restarts `wait` itself |
 
-Check the harness's own docs and its installed files (including programs inside an app bundle, not only what's on the PATH) before settling for the last row: DeepSeek Harness looked like a `wait` harness until its plugin API turned up. The code in these recipes is MIT; copy what helps.
+Check the harness's own docs and its installed files (including programs inside an app bundle, not only what's on the PATH) before settling for the last row: DeepSeek Harness looked like a `wait` harness until its plugin API turned up. The code in these recipes is MIT; copy what helps. Whatever you start from, the CLI writes the messages and your code only delivers them: see [One format for messages](CONTRIBUTING.md#one-format-for-messages).
 
 ## Adding a recipe
 
