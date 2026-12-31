@@ -7,9 +7,9 @@ const ctx = {
   on(name, cb) { if (name === 'agent/created') created = cb },
 }
 
-apply(ctx, { account: 'test', cli: './test/fake-elfwhere', restartDelayMs: 400, includeContext: false })
+apply(ctx, { account: 'test', sessionId: 'a1', cli: './test/fake-elfwhere', restartDelayMs: 400, includeContext: false })
 
-// Deliver the agent slightly late: exercises the buffer.
+// Deliver the agent slightly late: it listens from then on.
 setTimeout(() => {
   created({ agent: { id: 'a1', followup: (m) => messages.push(m) } })
 }, 150)

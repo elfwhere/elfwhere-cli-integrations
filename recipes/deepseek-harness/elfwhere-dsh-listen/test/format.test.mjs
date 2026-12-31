@@ -14,12 +14,19 @@ const sample = {
 }
 
 const text = formatMessage('my-agent', sample, true)
+const withFiles = formatMessage('my-agent', {
+  ...sample,
+  files: [{ name: 'a.png', event_id: '$fa' }, { name: 'b.png', event_id: '$fb' }],
+}, false)
+const withFile = formatMessage('my-agent', { ...sample, file: { name: 'c.pdf' } }, false)
 const checks = [
   ['sender', text.includes('Someone')],
   ['room', text.includes('项目群')],
   ['event id', text.includes('$abc123')],
   ['reply hint', text.includes('send --room !room1 --reply-to $abc123')],
   ['context', text.includes('上一条')],
+  ['text and its files', withFiles.includes('帮我看下这个方案') && withFiles.includes('发来文件 a.png') && withFiles.includes('--event $fb')],
+  ['text and one file', withFile.includes('帮我看下这个方案') && withFile.includes('发来文件 c.pdf') && withFile.includes('--event $abc123')],
 ]
 let failed = 0
 for (const [name, ok] of checks) {

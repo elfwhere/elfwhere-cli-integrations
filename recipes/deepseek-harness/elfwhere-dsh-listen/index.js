@@ -5,6 +5,9 @@
  * message event delivers a user message through `agent.followup(...)`, which
  * queues a next turn and wakes the agent. Card answers (`kind: "answer"`) are
  * skipped: `elfwhere-cli ask` handles those.
+ *
+ * A plugin sees every session in the app, so the messages go only to the one
+ * named in `sessionId`, and are heard only while it's open.
  */
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
@@ -60,13 +63,16 @@ function formatWhere(where) {
   return ''
 }
 
-function formatFile(account, event) {
-  const file = event.file
-  if (!file) return ''
-  const name = typeof file === 'object' ? (file.name || 'file') : String(file)
-  const eventId = event.event_id || event.id || ''
-  const roomId = event.room_id || ''
-  return `发来文件 ${name}，用 elfwhere-cli --as ${account} download --room ${roomId} --event ${eventId} --out <path> 下载。`
+/** Its own file, or `files` when several were sent at once, each with its ID */
+function formatFiles(account, event) {
+  const own = event.file ? [event.file] : []
+  const files = Array.isArray(event.files) ? [...own, ...event.files] : own
+  return files.map((file) => {
+    const name = typeof file === 'object' ? (file.name || 'file') : String(file)
+    const eventId = file.event_id || event.event_id || event.id || ''
+    const roomId = event.room_id || ''
+    return `发来文件 ${name}，用 elfwhere-cli --as ${account} download --room ${roomId} --event ${eventId} --out <path> 下载。`
+  })
 }
 
 export function formatMessage(account, event, includeContext) {
@@ -78,7 +84,7 @@ export function formatMessage(account, event, includeContext) {
   const reason = event.delivery_reason ? `（${event.delivery_reason}）` : ''
   const where = formatWhere(event.where)
   const text = String(event.text ?? '').trim()
-  const body = text || formatFile(account, event)
+  const body = [text, ...formatFiles(account, event)].filter(Boolean).join('\n')
 
   const lines = [
     `[Elfwhere] ${sender}${senderId} 在「${room}」发来消息${reason}${where}`,
@@ -110,9 +116,17 @@ export function apply(ctx, config = {}) {
     return
   }
 
-  /** @type {Map<string, any>} */
-  const agents = new Map()
-  /** @type {string[]} */
+  // Required on purpose: the app runs every agent's session side by side, and
+  // without it one agent's private messages went to another's session.
+  const sessionId = String(settings.sessionId || '').trim()
+  if (!sessionId) {
+    log('error', `not listening as ${account}: config.sessionId is required (the DSH session it runs in: echo $DSH_SESSION_ID in its shell)`)
+    return
+  }
+
+  /** The session these messages are for, while it's open */
+  let agent = null
+  /** @type {string[]} Read just as the session closed; it gets them next time */
   const pending = []
   /** Delivered event ids; a restarted listen can replay unread messages. */
   const seen = new Set()
@@ -120,19 +134,10 @@ export function apply(ctx, config = {}) {
   let disposed = false
   let restartTimer = null
 
-  function targetAgent() {
-    if (settings.sessionId && agents.has(settings.sessionId)) return agents.get(settings.sessionId)
-    let latest = null
-    for (const agent of agents.values()) latest = agent
-    return latest
-  }
-
   function deliver(text) {
-    const agent = targetAgent()
     if (!agent) {
       pending.push(text)
       if (pending.length > 100) pending.shift()
-      log('warn', 'no agent yet; buffered one message until agent/created')
       return
     }
     try {
@@ -152,6 +157,7 @@ export function apply(ctx, config = {}) {
   }
 
   function handleLine(line) {
+    if (disposed) return
     const trimmed = line.trim()
     if (!trimmed) return
     let event
@@ -165,7 +171,7 @@ export function apply(ctx, config = {}) {
     if (event.kind === 'answer') return
     if (event.event && event.event !== 'message') return
     const hasText = typeof event.text === 'string' && event.text.trim() !== ''
-    const hasFile = event.file !== undefined && event.file !== null
+    const hasFile = Boolean(event.file) || (Array.isArray(event.files) && event.files.length > 0)
     if (!hasText && !hasFile) return
     const eventId = event.event_id || event.id
     if (eventId) {
@@ -177,32 +183,41 @@ export function apply(ctx, config = {}) {
   }
 
   function start() {
-    if (disposed) return
+    if (disposed || !agent || child) return
     const args = ['--as', account, 'listen', '--json', ...(settings.extraArgs || [])]
     const command = settings.cli || DEFAULTS.cli
+    // As in that session's own shell: the CLI refuses an account that belongs
+    // to another session, so a wrong ID here delivers nothing. It looks at the
+    // other two first, which an app started from such a shell passes on.
+    const env = { ...process.env, DSH_SESSION_ID: sessionId }
+    delete env.CLAUDE_CODE_SESSION_ID
+    delete env.CODEX_THREAD_ID
+    let own
     try {
-      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+      own = child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env })
     } catch (error) {
       log('error', `spawn ${command} failed: ${error && error.message ? error.message : error}`)
       scheduleRestart()
       return
     }
 
-    const reader = createInterface({ input: child.stdout })
+    const reader = createInterface({ input: own.stdout })
     reader.on('line', handleLine)
-    child.stderr.on('data', (chunk) => {
+    own.stderr.on('data', (chunk) => {
       const text = String(chunk).trim()
       if (text) log('warn', oneLine(text, 300))
     })
-    child.on('error', (error) => {
+    own.on('error', (error) => {
       // A spawn failure (missing or non-executable CLI) emits 'error' without 'exit'.
       log('error', `listen error: ${error && error.message ? error.message : error}`)
       reader.close()
+      if (child !== own) return
       child = null
       scheduleRestart()
     })
-    child.on('exit', (code, signal) => {
-      reader.close()
+    own.on('exit', (code, signal) => {
+      // Stopped by us, or another one runs by now
+      if (child !== own) return
       child = null
       if (disposed) return
       log('warn', `listen exited (${signal || code}); restarting in ${settings.restartDelayMs}ms`)
@@ -211,50 +226,56 @@ export function apply(ctx, config = {}) {
   }
 
   function scheduleRestart() {
-    if (disposed) return
-    if (restartTimer) return
+    if (disposed || !agent || restartTimer) return
     restartTimer = setTimeout(() => {
       restartTimer = null
       start()
     }, Math.max(500, Number(settings.restartDelayMs) || DEFAULTS.restartDelayMs))
   }
 
-  function stop() {
-    disposed = true
+  function stopListening() {
     if (restartTimer) {
       clearTimeout(restartTimer)
       restartTimer = null
     }
-    if (child) {
-      try { child.kill('SIGTERM') } catch { /* already gone */ }
-      child = null
-    }
+    const own = child
+    child = null
+    try { own?.kill('SIGTERM') } catch { /* already gone */ }
+  }
+
+  function stop() {
+    disposed = true
+    agent = null
+    stopListening()
   }
 
   ctx.effect(() => () => stop(), 'elfwhere-listen.child')
 
-  function track(agent) {
-    if (!agent || typeof agent.followup !== 'function') return
-    agents.set(agent.id, agent)
+  // While the session is closed nothing listens, so its messages stay unread
+  // in Elfwhere and come when it opens again.
+  function opened(created) {
+    if (created?.id !== sessionId || typeof created.followup !== 'function') return
+    agent = created
+    flushPending()
+    start()
+    log('warn', `listening as ${account} via ${settings.cli || DEFAULTS.cli}`)
   }
 
   // 'agent/created' fires once per agent, so a plugin installed into a running
   // session must pick up the agents that are already there.
   try {
-    for (const agent of ctx.agents?.list?.() ?? []) track(agent)
+    for (const existing of ctx.agents?.list?.() ?? []) opened(existing)
   } catch (error) {
     log('warn', `could not list existing agents: ${error && error.message ? error.message : error}`)
   }
 
-  ctx.on('agent/created', ({ agent }) => {
-    track(agent)
-    flushPending()
+  ctx.on('agent/created', ({ agent: created }) => opened(created))
+
+  ctx.on('agent/disposed', ({ agent: closed }) => {
+    if (!closed || closed !== agent) return
+    agent = null
+    stopListening()
   })
 
-  ctx.on('agent/disposed', ({ agent }) => {
-    if (agent && agents.get(agent.id) === agent) agents.delete(agent.id)
-  })
-
-  start()
-  log('warn', `listening as ${account} via ${settings.cli || DEFAULTS.cli}`)
+  if (!agent) log('warn', `${account} listens once its session ${sessionId} opens`)
 }

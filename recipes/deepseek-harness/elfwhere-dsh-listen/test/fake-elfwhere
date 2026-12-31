@@ -1,6 +1,7 @@
 #!/bin/sh
 # message + thread where + file-only + card answer, then exit to exercise restart.
 echo "$(date +%s)" >> /tmp/elfwhere-fake-starts
+echo "session ${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-$DSH_SESSION_ID}}" >&2
 printf '%s\n' '{"event":"message","event_id":"$e1","room_id":"!r1","room_name":"Room","sender_name":"Tester","text":"first"}'
 sleep 0.1
 printf '%s\n' '{"event":"message","event_id":"$e2","room_id":"!r1","room_name":"Room","sender_name":"Tester","where":{"in":"thread","thread_id":"$t1","thread_preview":"hello"},"text":"second"}'
