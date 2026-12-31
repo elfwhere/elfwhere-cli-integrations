@@ -3,6 +3,7 @@
 Status: works (messages, approvals, status; check passed). The shared [ACP bridge](../acp-bridge/) fills all three seams by running Cursor CLI as an [Agent Client Protocol](https://agentclientprotocol.com) server (`agent acp`). Built and tested December 2026.
 
 - **Tested with:** Cursor CLI 2026.12.04-3564be9 (`agent acp`), signed in with a free Cursor account, model Auto, elfwhere-cli 1.11.0, Node.js 24, macOS.
+- **Needs:** elfwhere-cli 1.40.0 or later, which writes the messages the agent reads. With an older one the bridge says so in its log and doesn't listen, so no message is lost: update it by running its installer again, `curl -fsSL https://im.elfwhere.com/download/install.sh | sh`.
 
 | Seam | How the bridge fills it |
 |---|---|
@@ -39,7 +40,7 @@ mkdir -p ~/.elfwhere-acp
 cp elfwhere-cli-integrations/recipes/acp-bridge/elfwhere-acp/elfwhere-acp.mjs ~/.elfwhere-acp/
 ```
 
-Read `elfwhere-acp.mjs` before running it (about 590 lines). It needs Node.js 20 or later.
+Read `elfwhere-acp.mjs` before running it (about 620 lines). It needs Node.js 20 or later.
 
 ## Run
 

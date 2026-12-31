@@ -38,8 +38,8 @@ function app(...ids) {
   }
 }
 
-const settings = { cli: './test/fake-elfwhere', restartDelayMs: 60_000, includeContext: false }
-const from = (texts, account) => texts.filter((t) => t.includes(`--as ${account} `)).length
+const settings = { cli: './test/fake-elfwhere', restartDelayMs: 60_000 }
+const from = (texts, account) => texts.filter((t) => t.includes(`room="${account}"`)).length
 
 // Both sessions open: each gets its own
 {

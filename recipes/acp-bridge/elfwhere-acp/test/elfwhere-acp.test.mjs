@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Answer, HARNESSES, refusal, card, oneLine, options, outcome, parseLine, promptText, PREAMBLE } from "../elfwhere-acp.mjs";
+import { Answer, bridge, HARNESSES, refusal, card, oneLine, options, outcome, parseLine, promptText, PREAMBLE, restartDelay, writesMessages } from "../elfwhere-acp.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE = path.join(here, "..", "elfwhere-acp.mjs");
@@ -86,23 +86,29 @@ test("refusal says what wasn't done and why", () => {
   assert.match(refusal({ title: "Run: x", code: -1 }), /couldn't ask the owner about `x`/);
 });
 
-test("parseLine keeps messages, skips the rest", () => {
-  const m = { event: "message", room_id: "!r", event_id: "$e", text: "hi" };
+test("parseLine keeps what the CLI wrote for the agent, skips the rest", () => {
+  const m = { event: "message", room_id: "!r", event_id: "$e", text: "hi", xml: "<elfwhere-message/>" };
+  const reaction = { event: "reaction", room_id: "!r", xml: "<elfwhere-reaction/>" };
   assert.deepEqual(parseLine(JSON.stringify(m)), m);
-  assert.equal(parseLine("not json"), null);
+  assert.deepEqual(parseLine(JSON.stringify(reaction)), reaction);
+  // A late answer to a card: no `ask` took it
+  assert.ok(parseLine(JSON.stringify({ ...m, kind: "answer" })));
   assert.equal(parseLine(JSON.stringify({ event: "listening", rooms: [] })), null);
-  assert.equal(parseLine(JSON.stringify({ ...m, kind: "answer" })), null);
-  assert.equal(parseLine(JSON.stringify({ event: "message", room_id: "!r" })), null);
+  assert.equal(parseLine("not json"), null);
+  assert.equal(parseLine("null"), null);
 });
 
-test("promptText: preamble, sender, room, event id, context outside DMs", () => {
-  const t = promptText([
-    { event_id: "$1", sender_name: "Ann", room_name: "Ops", text: "hi", context: [{ text: "earlier" }], why: "mention" },
-    { event_id: "$2", sender: "@b:x", text: "also", context: [{ text: "x" }], why: "dm" },
-  ]);
-  assert.ok(t.startsWith(PREAMBLE));
-  assert.match(t, /Elfwhere message from Ann in Ops \(event_id \$1\):\nhi\n\(context: /);
-  assert.match(t, /Elfwhere message from @b:x \(event_id \$2\):\nalso$/);
+test("promptText: what's the bridge's own, then what came, unchanged", () => {
+  assert.equal(promptText(["<a>1</a>", "<b/>"]), `${PREAMBLE}\n\n<a>1</a>\n\n<b/>`);
+});
+
+test("only a CLI that writes the messages is listened to (1.40.0 on)", () => {
+  for (const ok of ["elfwhere-cli 1.40.0", "elfwhere-cli-dev 1.40.2 (build 130dd4db)", "1.100.0", "2.0.0"]) assert.equal(writesMessages(ok), true, ok);
+  for (const old of ["elfwhere-cli 1.39.0 (build 140dd4db)", "1.4.0", "0.41.0", "command not found", ""]) assert.equal(writesMessages(old), false, old);
+});
+
+test("a listener that can't start is tried less and less often, up to 5 minutes", () => {
+  assert.deepEqual([0, 1, 2, 6, 60].map(restartDelay), [5_000, 10_000, 20_000, 300_000, 300_000]);
 });
 
 test("Answer keeps the text after the last tool call", () => {
@@ -206,7 +212,7 @@ function runBridge({ messages, askCode = 0, sessions = "", state, extra = [], ha
 }
 
 const cliCalls = (log, cmd) => log.filter((e) => e.args?.[2] === cmd);
-const msg = (id, text, room = "!room") => ({ event: "message", room_id: room, room_name: "Ops", event_id: id, sender_name: "Ann", text });
+const msg = (id, text, room = "!room") => ({ event: "message", room_id: room, room_name: "Ops", event_id: id, sender_name: "Ann", text, xml: `<elfwhere-message event_id="${id}"><text>${text}</text></elfwhere-message>` });
 
 test("a message is answered in its thread, with working and done around it", async () => {
   const b = runBridge({ messages: [msg("$m1", "What is 2+3?")] });
@@ -297,11 +303,11 @@ test("a saved session that's gone is replaced by a new one", async () => {
   }
 });
 
-test("rooms get their own sessions; card answers and notices aren't prompts", async () => {
+test("rooms get their own sessions; notices aren't prompts", async () => {
   const b = runBridge({
     messages: [
       { event: "listening", rooms: [{ room_id: "!a", name: "A" }] },
-      { ...msg("$x", "yes abcde", "!a"), kind: "answer" },
+      { event: "reaction", room_id: "!a", xml: "<elfwhere-reaction/>" },
       msg("$a1", "What is 2+3?", "!a"),
       msg("$b1", "What is 2+3?", "!b"),
     ],
@@ -404,6 +410,16 @@ test("--agent-cmd runs any ACP server, with no harness _meta", async () => {
   } finally {
     await b.stop();
   }
+});
+
+test("stopped while it waits to try again, it ends at once", { timeout: 3000 }, async () => {
+  const said = [];
+  const o = options(["--account", "a1", "--agent-cmd", "true", "--cli", "true"], {});
+  const b = bridge(o, { log: (...a) => said.push(a.join(" ")) });
+  const ended = b.start();
+  while (!said.some((s) => s.startsWith("not listening"))) await new Promise((r) => setTimeout(r, 20));
+  b.stop();
+  await ended;
 });
 
 test("without a harness it says so and exits 64", async () => {

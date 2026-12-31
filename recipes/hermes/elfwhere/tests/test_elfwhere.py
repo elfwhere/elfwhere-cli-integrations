@@ -188,6 +188,28 @@ class AskToolsTests(unittest.TestCase):
 
 
 class SetupTests(unittest.TestCase):
+    def test_only_a_cli_that_writes_the_messages_is_listened_to(self):
+        for ok in ("elfwhere-cli 1.40.0", "elfwhere-cli-dev 1.40.2 (build 130dd4db)", "1.100.0", "2.0.0"):
+            self.assertTrue(elfwhere.writes_messages(ok), ok)
+        for old in ("elfwhere-cli 1.39.0 (build 140dd4db)", "1.4.0", "0.41.0", "command not found", ""):
+            self.assertFalse(elfwhere.writes_messages(old), old)
+
+    def test_the_cli_is_told_hermes_is_the_session_not_an_outer_chat(self):
+        with Env(CLAUDE_CODE_SESSION_ID="outer", ELFWHERE_SESSION=None):
+            env = elfwhere.cli_env("my-agent")
+        self.assertNotIn("CLAUDE_CODE_SESSION_ID", env)
+        self.assertEqual(env["ELFWHERE_SESSION"], "hermes:my-agent")
+
+    def test_a_hermes_that_is_too_old_says_so_and_gets_nothing(self):
+        old = unittest.mock.Mock(spec=["register_platform", "register_hook"])
+        with self.assertRaisesRegex(RuntimeError, "Hermes 0.22 or later"):
+            elfwhere.register(old)
+        old.register_platform.assert_not_called()
+        new = unittest.mock.Mock()
+        elfwhere.register(new)
+        new.register_platform.assert_called_once()
+        new.register_approval_transport.assert_called_once()
+
     def test_enabled_by_the_account(self):
         with Env(ELFWHERE_ACCOUNT=None):
             self.assertIsNone(elfwhere.env_enablement())
@@ -231,18 +253,21 @@ class AdapterTests(unittest.TestCase):
     def test_messages_become_gateway_messages(self):
         adapter = self.adapter()
         line = json.dumps({"event": "message", "event_id": "$e1", "room_id": "!r", "sender": "@ana:s",
-                           "sender_name": "Ana", "room_name": "Ana", "why": "dm", "ts": 1796454008167, "text": "hi"})
+                           "sender_name": "Ana", "room_name": "Ana", "why": "dm", "ts": 1796454008167, "text": "hi", "xml": "<elfwhere-message/>"})
         asyncio.run(adapter._handle_line(line))
         [event] = self.events
-        self.assertEqual((event.text, event.message_id), ("hi", "$e1"))
+        self.assertEqual((event.text, event.message_id), ("<elfwhere-message/>", "$e1"))
         self.assertEqual((event.source.chat_id, event.source.chat_type, event.source.user_id), ("!r", "dm", "@ana:s"))
 
-    def test_card_answers_and_other_events_are_skipped(self):
+    def test_notices_wait_for_the_rooms_next_message(self):
         adapter = self.adapter()
-        for msg in ({"event": "message", "kind": "answer", "event_id": "$a", "room_id": "!r", "text": "Allowed"},
-                    {"event": "reaction", "event_id": "$b", "room_id": "!r"}, "not json"):
+        for msg in ({"event": "reaction", "room_id": "!r", "xml": "<elfwhere-reaction/>"},
+                    {"event": "listening", "rooms": []}, "not json"):
             asyncio.run(adapter._handle_line(msg if isinstance(msg, str) else json.dumps(msg)))
         self.assertEqual(self.events, [])
+        asyncio.run(adapter._handle_line(json.dumps(
+            {"event": "message", "event_id": "$e1", "room_id": "!r", "text": "hi", "xml": "<elfwhere-message/>"})))
+        self.assertEqual(self.events[0].text, "<elfwhere-reaction/>\n\n<elfwhere-message/>")
 
     def test_answers_go_into_the_messages_thread(self):
         adapter = self.adapter(out='{"ok":true,"event_id":"$sent"}\n')

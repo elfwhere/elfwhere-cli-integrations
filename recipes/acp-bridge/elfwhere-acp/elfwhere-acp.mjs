@@ -49,10 +49,7 @@ export const WATCHDOG = [
 ].join("\n");
 
 export const PREAMBLE = [
-  "[Elfwhere] You are connected to Elfwhere, a messenger for people and their AI agents.",
-  "The text below comes from Elfwhere messages (each with its sender and room).",
-  "Your final answer of this turn is posted as your reply in the message's thread:",
-  "write it for the person, short and plain, in the language of their message. Markdown works.",
+  "[Elfwhere] Your final answer of this turn is posted as your reply in the message's thread, so don't send it yourself too.",
   "Some tool calls need the owner's approval on their phone; if one is denied, say so and don't retry it another way.",
 ].join(" ");
 
@@ -136,7 +133,11 @@ export function refusal({ title, code }) {
   return `I didn't do that: I couldn't ask the owner about \`${what}\` in Elfwhere, so I stopped there.`;
 }
 
-/** A listen --json line → a message to handle, or null */
+/**
+ * A listen --json line → what the agent reads of it is in `xml`, written by
+ * the CLI, the same for every harness; or null. An answer to a card comes only
+ * when no `ask` took it, so it's passed on like any message.
+ */
 export function parseLine(line) {
   let msg;
   try {
@@ -144,27 +145,20 @@ export function parseLine(line) {
   } catch {
     return null;
   }
-  if (!msg || typeof msg !== "object" || msg.event !== "message") return null; // reactions, notices
-  if (msg.kind === "answer") return null; // an answer to a card: ask already has it
-  if (!msg.room_id || !msg.event_id) return null;
-  return msg;
+  return msg?.xml ? msg : null;
 }
 
-/** The prompt text for a batch of messages from one room */
-export function promptText(batch) {
-  const body = batch
-    .map((m) => {
-      const who = m.sender_name || m.sender || "someone";
-      const where = m.room_name ? ` in ${m.room_name}` : "";
-      const ctx =
-        m.context && m.why !== "dm"
-          ? `\n(context: ${oneLine(JSON.stringify(m.context), 1500)})`
-          : "";
-      return `Elfwhere message from ${who}${where} (event_id ${m.event_id}):\n${m.text ?? ""}${ctx}`;
-    })
-    .join("\n\n");
-  return `${PREAMBLE}\n\n${body}`;
+/** From 1.40.0 on the CLI writes each message itself, in `xml` */
+export function writesMessages(version) {
+  const [, major, minor] = (/(\d+)\.(\d+)\.\d+/.exec(version) ?? []).map(Number);
+  return major > 1 || (major === 1 && minor >= 40);
 }
+
+/** Longer each time it doesn't get to listen, up to 5 minutes */
+export const restartDelay = (failures) => Math.min(300_000, RESTART_DELAY_MS * 2 ** failures);
+
+/** The prompt text for what came: `parts` as the CLI wrote them */
+export const promptText = (parts) => [PREAMBLE, ...parts].join("\n\n");
 
 /**
  * Collects the agent's final answer from session/update notifications: text
@@ -331,6 +325,10 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
   if (!o.account) throw new Error("set --account (or ELFWHERE_ACCOUNT) to the agent's elfwhere-cli account");
   if (!o.command) throw new Error("set --harness (copilot or cursor) or --agent-cmd (the harness's ACP command)");
   let stopping = false;
+  // The bridge is the agent's one session, however many rooms it has: the CLI
+  // refuses a second one. Not the session of a chat it was started from.
+  const env = { ...process.env, ELFWHERE_ACCOUNT: o.account, ELFWHERE_SESSION: process.env.ELFWHERE_SESSION || `acp:${o.account}` };
+  for (const k of ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "DSH_SESSION_ID"]) delete env[k];
 
   /** Runs elfwhere-cli; resolves with { code, out, err }; .child is the process */
   const run = (args, { input: stdin, watch = false } = {}) => {
@@ -341,7 +339,7 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
         watch && process.platform !== "win32"
           ? ["/bin/sh", ["-c", WATCHDOG, "elfwhere-watchdog", String(process.pid), ...argv]]
           : [argv[0], argv.slice(1)];
-      child = spawn(cmd, cmdArgs, { stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+      child = spawn(cmd, cmdArgs, { env, stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
       let out = "";
       let err = "";
       child.stdout.on("data", (d) => (out += d));
@@ -355,7 +353,11 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
   };
 
   // ---- rooms and their sessions ----
-  const rooms = new Map(); // room_id → { sessionId, loaded, queue, busy, last, name, answer }
+  const rooms = new Map(); // room_id → { sessionId, loaded, queue, notices, told, busy, last, name, answer }
+  // Reactions, changed rules…: on their own they'd start a turn, and its answer
+  // would be posted. They go along with the next message (here: in any room)
+  const notices = [];
+  let help = ""; // what the messages mean, told once in each session
   const sessionRoom = new Map(); // sessionId → room_id
   let saved = {};
   try {
@@ -371,7 +373,7 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
     }
   };
   const room = (id) => {
-    if (!rooms.has(id)) rooms.set(id, { sessionId: saved[id], loaded: false, queue: [], busy: false, last: null, name: "" });
+    if (!rooms.has(id)) rooms.set(id, { sessionId: saved[id], loaded: false, queue: [], notices: [], busy: false, last: null, name: "" });
     return rooms.get(id);
   };
 
@@ -392,10 +394,10 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
     const child = spawn(cmd, cmdArgs, {
       cwd: o.cwd,
       stdio: ["pipe", "pipe", "inherit"],
-      env: { ...process.env, ELFWHERE_ACCOUNT: o.account },
+      env,
     });
     const conn = new Acp(child, { onNotification, onRequest, log });
-    child.on("error", (e) => log("`couldn't start ${o.name}:`", String(e)));
+    child.on("error", (e) => log(`couldn't start ${o.name}:`, String(e)));
     child.on("close", (code) => {
       if (acp === conn) {
         acp = null;
@@ -413,7 +415,7 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
           terminal: false,
           ...(o.meta ? { _meta: o.meta } : {}),
         },
-        clientInfo: { name: "elfwhere-acp", version: "1.0.0" },
+        clientInfo: { name: "elfwhere-acp", version: "1.1.0" },
       })
       .then(() => conn);
   };
@@ -492,11 +494,15 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
       await run(["status", "working", `--room=${roomId}`, oneLine(r.last.text, 80) || "Working"]);
       r.renewed = Date.now();
       const sessionId = await ensureSession(roomId, r);
+      const parts = [...notices.splice(0), ...r.notices.splice(0), ...batch.map((m) => m.xml)];
+      const telling = r.told !== sessionId && help;
+      if (telling) parts.unshift(help);
       r.answer = new Answer();
       const res = await (await harness()).request("session/prompt", {
         sessionId,
-        prompt: [{ type: "text", text: promptText(batch) }],
+        prompt: [{ type: "text", text: promptText(parts) }],
       });
+      if (telling) r.told = sessionId;
       reply = r.answer.final();
       // Text written before the rejected call ("I'll run it") isn't an answer
       const stale = r.answer.afterTool;
@@ -523,8 +529,23 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
 
   // ---- listen ----
   let listenChild = null;
+  let failures = 0;
+  let wake = null; // ends the wait at once when it stops
+  const again = () =>
+    new Promise((res) => {
+      const timer = setTimeout(res, restartDelay(failures++));
+      wake = () => (clearTimeout(timer), res());
+    });
   const listen = async () => {
     while (!stopping) {
+      // Before it listens: what an older one hears is marked read, and lost here
+      const v = await run(["--version"]);
+      if (stopping) break;
+      if (!writesMessages(v.out)) {
+        log("not listening: needs elfwhere-cli 1.40.0 or later (run its installer again), this is:", oneLine(v.out || v.err, 200));
+        await again();
+        continue;
+      }
       const args = ["listen", "--json"];
       if (o.listen) args.push(`--${o.listen}`);
       const proc = run(args, { watch: true });
@@ -532,11 +553,23 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
       createInterface({ input: proc.child.stdout }).on("line", (line) => {
         if (line.includes('"listening"')) {
           try {
-            for (const x of JSON.parse(line).rooms ?? []) if (x?.room_id) room(x.room_id).name = x.name ?? "";
+            const first = JSON.parse(line);
+            if (first.event === "listening") {
+              failures = 0;
+              help = first.message_help ?? "";
+              log(`listening as ${o.account}; ${o.name} works in ${o.cwd}`);
+              for (const x of first.rooms ?? []) if (x?.room_id) room(x.room_id).name = x.name ?? "";
+            }
           } catch {}
         }
         const msg = parseLine(line);
         if (!msg) return;
+        if (msg.event !== "message") {
+          const kept = msg.room_id ? room(msg.room_id).notices : notices;
+          kept.push(msg.xml);
+          if (kept.length > 20) kept.shift();
+          return;
+        }
         const r = room(msg.room_id);
         if (msg.room_name) r.name = msg.room_name;
         r.queue.push(msg);
@@ -546,12 +579,13 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
       listenChild = null;
       if (stopping) break;
       log(`listen ended (${code}): ${oneLine(err, 300)}; starting it again`);
-      await new Promise((res) => setTimeout(res, RESTART_DELAY_MS));
+      await again();
     }
   };
 
   const stop = () => {
     stopping = true;
+    wake?.();
     for (const c of asking) c.kill("SIGTERM");
     listenChild?.kill("SIGTERM");
     acp?.child.kill("SIGTERM");
@@ -559,7 +593,6 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
 
   return {
     start: () => {
-      log(`listening as ${o.account}; ${o.name} works in ${o.cwd}`);
       harness().catch((e) => log(`${o.name} didn't start:`, String(e.message ?? e)));
       return listen();
     },

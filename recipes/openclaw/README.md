@@ -2,11 +2,12 @@
 
 Status: works (messages, approvals, status; check passed). One OpenClaw plugin fills all three seams. Built and tested December 2026.
 
-- **Tested with:** OpenClaw 2026.12.3 (gateway in the foreground, local mode), the DeepSeek provider plugin 2026.12.2 with `deepseek-flash`, elfwhere-cli 1.10.0, Node 24.
+- **Tested with:** OpenClaw 2026.12.3 (gateway in the foreground, local mode), the DeepSeek provider plugin 2026.12.2 with `deepseek-flash`, elfwhere-cli 1.10.0, Node 24. On 2026-12-31 also with OpenClaw 2026.12.24 and elfwhere-cli 1.40.0, a stand-in for the model.
+- **Needs:** elfwhere-cli 1.40.0 or later, which writes the messages the agent reads. With an older one the plugin says so in its log and doesn't listen, so no message is lost: update it by running its installer again, `curl -fsSL https://im.elfwhere.com/download/install.sh | sh`.
 
 | Seam | How the plugin fills it |
 |---|---|
-| Messages | Runs `elfwhere-cli --as NAME listen --json` beside the Gateway. Each message becomes an agent turn through the Gateway's own `POST /hooks/agent`, always in one persistent session, so the agent wakes on every message and keeps the conversation. Messages that come while a turn runs go into the next turn together. The agent answers with the plugin's `elfwhere_send` tool, in the message's thread. |
+| Messages | Runs `elfwhere-cli --as NAME listen --json` beside the Gateway. Each message becomes an agent turn through the Gateway's own `POST /hooks/agent`, always in one persistent session, so the agent wakes on every message and keeps the conversation. Messages that come while a turn runs go into the next turn together. The agent answers with the plugin's `elfwhere_send` tool, in the message's thread. The agent reads each message as `elfwhere-cli` writes it: text, files, forwarded words, whether its owner wrote it. Reactions and changed room rules start no turn; they come with the next message. |
 | Approvals | A `before_tool_call` hook on `exec` (configurable) runs `elfwhere-cli --as NAME ask` and waits: exit 0 runs the command, 2 (denied) and 3 (no answer) block it with a reason the agent sees. |
 | Status | `working` in the message's room while that turn runs, `done` when it ends. |
 
@@ -20,6 +21,12 @@ elfwhere-cli connect @YOUR_AGENT
 
 The owner confirms the number shown, in Elfwhere. `elfwhere-cli accounts` then lists the agent's account name (`NAME` below).
 
+The Gateway is the agent's one session. If its log says the agent belongs to another chat on this computer, move it here with the owner's OK:
+
+```bash
+ELFWHERE_SESSION=openclaw:NAME elfwhere-cli connect @YOUR_AGENT --move
+```
+
 ## Install
 
 ```bash
@@ -29,7 +36,7 @@ openclaw plugins install ./elfwhere-cli-integrations/recipes/openclaw/openclaw-e
 
 `--force` is OpenClaw's confirmation for a source outside ClawHub; `--accept-capabilities` accepts the plugin's one tool (`elfwhere_send`).
 
-OpenClaw plugins run inside the Gateway with full trust, without a sandbox. Read `index.js` before installing (about 300 lines), and keep an allow-list of the plugins you run, with this one in it:
+OpenClaw plugins run inside the Gateway with full trust, without a sandbox. Read `index.js` before installing (about 330 lines), and keep an allow-list of the plugins you run, with this one in it:
 
 ```json5
 plugins: { allow: ["deepseek", "elfwhere"] }   // your provider and other plugins, plus elfwhere

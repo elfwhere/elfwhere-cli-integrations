@@ -17,24 +17,22 @@ and turns every incoming message into a user message, delivered with
   Elfwhere and come when it opens again.
 - Spawns `elfwhere-cli --as <account> listen --json` (one child process), telling it the
   session (`DSH_SESSION_ID`), so the CLI refuses an account that belongs to another one.
-- Each JSON line is parsed:
-  - `kind: "answer"` (card answers from `elfwhere-cli ask`) is **skipped**;
-  - other non-`message` events are skipped;
-  - message events become a user message:
-    `[Elfwhere] <sender> 在「<room>」发来消息 …` + `event_id` + text + a ready-to-copy
-    `elfwhere-cli ... send --room <room_id> --reply-to <event_id>` reply hint
-    (replies in the main timeline, or in the topic when the message was in one).
+- Checks `elfwhere-cli --version` first: from 1.40.0 on, the CLI writes each message for
+  the agent itself (`xml`). An older one isn't started, as its messages would be lost;
+  the log says so, and it's tried again later.
+- Each message goes to the agent as the CLI wrote it, unchanged. With the first one comes
+  what the elements mean and how to reply (`reply_help`).
+- Reactions, changed room rules and other notices don't wake the agent: they come with the
+  next message.
 - Delivered with `agent.followup(message)`: queued as the next turn and wakes the
   agent (`inject()` would not wake it; `steer()` would interrupt the current step).
 - On load it picks up the session if it's open already (`ctx.agents.list()`), so
   installing it into a running session works; otherwise it waits for that
   session's `agent/created`.
-- `where` may be an object (`{in:'thread',thread_id}`): the prompt renders it as 在话题里（thread_id …） instead of printing the object.
-- Each file adds a line “发来文件 <name>，用 elfwhere-cli download … 下载”, below the
-  text if there is any.
 - Restarted listens can replay unread messages: delivered `event_id`s are
   de-duplicated (bounded set of 500).
-- The child is restarted after an unexpected exit (`restartDelayMs`, default 3 s)
+- The child is restarted after an unexpected exit (`restartDelayMs`, default 3 s, then
+  longer each time it doesn't get to listen, up to 5 minutes)
   and killed when the plugin is disposed.
 - Messages enter the session log through the inbox, so they survive replay.
 
@@ -46,8 +44,7 @@ and turns every incoming message into a user message, delivered with
 | `sessionId` | `""` (required) | The DSH session this account runs in: `echo $DSH_SESSION_ID` in its shell. A new session needs its new ID here |
 | `cli` | `elfwhere-cli` | CLI binary or absolute path |
 | `extraArgs` | `['--mentions']` | extra `listen` arguments; the default only wakes on mentions/replies, use `[]` for every timeline message |
-| `restartDelayMs` | `3000` | delay before restarting a dead listener |
-| `includeContext` | `true` | include the last two context messages in the prompt |
+| `restartDelayMs` | `3000` | first delay before restarting a dead listener |
 
 ## Install (local directory)
 
@@ -72,5 +69,5 @@ This package is intentionally standalone so it can be reviewed and tested alone.
 ## Limitations
 
 - One account per plugin row; run several rows for several accounts, each with its own `sessionId`.
-- The CLI must support `listen --json` (1.12.2 recommended; 1.12.1 also has it).
+- Needs elfwhere-cli 1.40.0 or later.
 - The plugin does not filter by room unless you pass `--room` in `extraArgs`.

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import plugin, { card, decision, parseLine, promptText, lastAnswer, oneLine, WATCHDOG } from "../elfwhere.js";
+import plugin, { card, decision, parseLine, lastAnswer, oneLine, restartDelay, writesMessages, WATCHDOG } from "../elfwhere.js";
 
 test("oneLine squeezes and cuts", () => {
   assert.equal(oneLine("a\n  b", 10), "a b");
@@ -44,22 +44,25 @@ test("decision maps ask's exit codes", () => {
   assert.match(decision(1, "boom").message, /boom/);
 });
 
-test("parseLine keeps messages, skips the rest", () => {
-  const m = { event: "message", room_id: "!r", event_id: "$e", text: "hi" };
+test("parseLine keeps what the CLI wrote for the agent, skips the rest", () => {
+  const m = { event: "message", room_id: "!r", event_id: "$e", text: "hi", xml: "<elfwhere-message/>" };
+  const reaction = { event: "reaction", room_id: "!r", xml: "<elfwhere-reaction/>" };
   assert.deepEqual(parseLine(JSON.stringify(m)), m);
-  assert.equal(parseLine(JSON.stringify({ ...m, kind: "answer" })), null);
-  assert.equal(parseLine(JSON.stringify({ event: "reaction", room_id: "!r", event_id: "$e" })), null);
+  assert.deepEqual(parseLine(JSON.stringify(reaction)), reaction);
+  // A late answer to a card: no `ask` took it
+  assert.ok(parseLine(JSON.stringify({ ...m, kind: "answer" })));
   assert.equal(parseLine(JSON.stringify({ event: "listening", rooms: [] })), null);
   assert.equal(parseLine("not json"), null);
+  assert.equal(parseLine("null"), null);
 });
 
-test("promptText names sender, room and event", () => {
-  const t = promptText([
-    { sender_name: "Ann", room_name: "Dev", event_id: "$1", text: "one" },
-    { sender: "@bob:x", event_id: "$2", text: "two", why: "dm", context: { a: 1 } },
-  ]);
-  assert.match(t, /from Ann in Dev \(event_id \$1\):\none/);
-  assert.match(t, /from @bob:x \(event_id \$2\):\ntwo$/);
+test("only a CLI that writes the messages is listened to (1.40.0 on)", () => {
+  for (const ok of ["elfwhere-cli 1.40.0", "elfwhere-cli-dev 1.40.2 (build 130dd4db)", "1.100.0", "2.0.0"]) assert.equal(writesMessages(ok), true, ok);
+  for (const old of ["elfwhere-cli 1.39.0 (build 140dd4db)", "1.4.0", "0.41.0", "command not found", ""]) assert.equal(writesMessages(old), false, old);
+});
+
+test("a listener that can't start is tried less and less often, up to 5 minutes", () => {
+  assert.deepEqual([0, 1, 2, 6, 60].map(restartDelay), [5_000, 10_000, 20_000, 300_000, 300_000]);
 });
 
 test("lastAnswer takes the last assistant text after the last user message", () => {
@@ -112,7 +115,7 @@ test("killing the watchdog ends the command", { skip: !unix }, async () => {
 function fakeCli(dir, { askCode = 0, askSleep = 0 } = {}) {
   const logFile = path.join(dir, "calls.log");
   const script = path.join(dir, "elfwhere-cli");
-  const msg = JSON.stringify({ event: "message", room_id: "!room", room_name: "Owner chat", event_id: "$ev1", sender_name: "Owner", text: "what is 2+3?", why: "dm" });
+  const msg = JSON.stringify({ event: "message", room_id: "!room", room_name: "Owner chat", event_id: "$ev1", sender_name: "Owner", text: "what is 2+3?", why: "dm", xml: "<elfwhere-message><text>what is 2+3?</text></elfwhere-message>" });
   fs.writeFileSync(
     script,
     `#!/usr/bin/env node
@@ -122,7 +125,9 @@ let stdin = "";
 if (args.includes("-")) stdin = fs.readFileSync(0, "utf8");
 fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ args, stdin }) + "\\n");
 const cmd = args[2];
-if (cmd === "listen") {
+if (cmd === "--version") {
+  console.log("elfwhere-cli 1.40.0");
+} else if (cmd === "listen") {
   console.log(JSON.stringify({ event: "listening", rooms: [{ room_id: "!room", name: "Owner chat" }] }));
   console.log(${JSON.stringify(msg)});
   setInterval(() => {}, 1000);
@@ -191,7 +196,7 @@ test("a message becomes a prompt; idle sends the answer into its thread", async 
   t.after(() => hooks.dispose());
   await until(() => seen.prompts.length === 1);
   assert.equal(seen.prompts[0].path.id, "ses_1");
-  assert.match(seen.prompts[0].body.parts[0].text, /what is 2\+3\?/);
+  assert.equal(seen.prompts[0].body.parts[0].text, "<elfwhere-message><text>what is 2+3?</text></elfwhere-message>");
   assert.ok(cli.calls().some((c) => c.args.includes("status") && c.args.includes("working")));
   // both idle events come; the answer goes once
   await Promise.all([
@@ -205,6 +210,20 @@ test("a message becomes a prompt; idle sends the answer into its thread", async 
   assert.equal(sends[0].stdin, "5");
   // the room's session is kept for next time
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "opencode", "elfwhere", "agent.json"), "utf8")), { "!room": "ses_1" });
+});
+
+test("disposed while it waits to try again, nothing keeps the process", { skip: !unix, timeout: 5000 }, async (t) => {
+  const code = `
+    const { default: plugin } = await import(${JSON.stringify(new URL("../elfwhere.js", import.meta.url).href)});
+    let said;
+    const waits = new Promise((r) => (said = r));
+    const client = { app: { log: async (o) => o.body.message.startsWith("not listening") && said() } };
+    const hooks = await plugin.server({ client, directory: "/w" }, { account: "a1", cli: "true" });
+    await waits;
+    await hooks.dispose();`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: "ignore" });
+  t.after(() => child.kill());
+  assert.equal(await new Promise((r) => child.on("close", r)), 0);
 });
 
 test("a second project in the same process doesn't listen again", async (t) => {

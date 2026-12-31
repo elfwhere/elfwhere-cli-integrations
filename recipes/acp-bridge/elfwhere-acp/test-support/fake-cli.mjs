@@ -6,7 +6,8 @@ const cmd = args[2];
 let input = "";
 if (cmd === "send") input = fs.readFileSync(0, "utf8");
 fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ args, input }) + "\n");
-if (cmd === "listen") {
+if (cmd === "--version") console.log("elfwhere-cli 1.40.0");
+else if (cmd === "listen") {
   for (const l of fs.readFileSync(process.env.FAKE_MESSAGES, "utf8").split("\n").filter(Boolean)) console.log(l);
   setInterval(() => {}, 1000);
 } else if (cmd === "ask") {

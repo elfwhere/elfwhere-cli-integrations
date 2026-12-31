@@ -4,21 +4,40 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import datetime
 import json
 import logging
+import re
 from typing import Any, Optional
 
 from gateway.config import Platform
 from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.event import MessageEvent, MessageType
 
-from . import PLATFORM, cli_command, one_line, setting
+from . import PLATFORM, cli_command, cli_env, one_line, setting, writes_messages
 
 logger = logging.getLogger(__name__)
 
 LISTEN_MODES = {"timeline", "mentions", "all"}
 RESTART_DELAY_S = 5.0
+MAX_DELAY_S = 300.0
+EVENT_FIELDS = {f.name for f in dataclasses.fields(MessageEvent)}
+# Hermes's own commands (/new, /stop …) are for Hermes, not for its agent
+COMMAND = re.compile(r"/[A-Za-z][\w-]*(\s|$)")
+
+
+def is_command(msg: dict[str, Any]) -> bool:
+    """One of Hermes's own commands (/new), which it needs as typed. Only from
+    the agent's owner, and only words on one line: Hermes gives a word it doesn't
+    know to the agent, which then can't tell whose it is or what came with it."""
+    typed = str(msg.get("text") or "")
+    return (
+        msg.get("from_owner") is True
+        and "\n" not in typed
+        and not (msg.get("file") or msg.get("files") or msg.get("forwarded"))
+        and COMMAND.match(typed) is not None
+    )
 
 
 class ElfwhereAdapter(BasePlatformAdapter):
@@ -39,6 +58,13 @@ class ElfwhereAdapter(BasePlatformAdapter):
         self._task: Optional[asyncio.Task] = None
         self._stopping = False
         self._rooms: dict[str, dict[str, Any]] = {}
+        self._failures = 0
+        self._help = ""  # what the messages mean
+        self._told: set[str] = set()  # rooms told so, where Hermes can't keep it in the session
+        # Reactions, changed rules…: on their own they'd start a turn, and its
+        # answer would be posted. They go along with the room's next message
+        # (with no room: the next in any)
+        self._notices: dict[str, list[str]] = {}
 
     @property
     def name(self) -> str:
@@ -53,7 +79,6 @@ class ElfwhereAdapter(BasePlatformAdapter):
         self._stopping = False
         self._task = asyncio.create_task(self._listen_forever())
         self._mark_connected()
-        logger.info("Elfwhere: listening as %s (%s)", self.account, self.listen_mode)
         return True
 
     async def disconnect(self) -> None:
@@ -76,11 +101,19 @@ class ElfwhereAdapter(BasePlatformAdapter):
         """Runs listen until the gateway stops; starts it again whenever it ends."""
         while not self._stopping:
             try:
+                # Before it listens: what an older one hears is marked read, and lost here
+                _, out, err = await self._cli("--version", timeout=20)
+                if not writes_messages(out):
+                    logger.error("Elfwhere: not listening, needs elfwhere-cli 1.40.0 or later (run its installer again); this is: %s",
+                                 one_line(out or err, 200))
+                    await self._again()
+                    continue
                 self._proc = await asyncio.create_subprocess_exec(
                     self.cli, "--as", self.account, "listen", f"--{self.listen_mode}", "--json",
                     stdin=asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    env=cli_env(self.account),
                     limit=8 * 1024 * 1024,
                 )
                 stderr_task = asyncio.create_task(self._drain_stderr(self._proc))
@@ -96,7 +129,13 @@ class ElfwhereAdapter(BasePlatformAdapter):
             except Exception as exc:
                 logger.warning("Elfwhere: listen failed: %s", exc)
             if not self._stopping:
-                await asyncio.sleep(RESTART_DELAY_S)
+                await self._again()
+
+    async def _again(self) -> None:
+        """Longer each time it doesn't get to listen, up to 5 minutes."""
+        wait = min(MAX_DELAY_S, RESTART_DELAY_S * 2 ** min(self._failures, 10))
+        self._failures += 1
+        await asyncio.sleep(wait)
 
     @staticmethod
     async def _drain_stderr(proc: asyncio.subprocess.Process) -> None:
@@ -113,14 +152,22 @@ class ElfwhereAdapter(BasePlatformAdapter):
         if not isinstance(msg, dict):
             return
         if msg.get("event") == "listening":
+            self._failures = 0
+            self._help = str(msg.get("message_help") or "")
+            logger.info("Elfwhere: listening as %s (%s)", self.account, self.listen_mode)
             for room in msg.get("rooms") or []:
                 if isinstance(room, dict) and room.get("room_id"):
                     self._rooms[room["room_id"]] = room
             return
+        # What the agent reads is in xml, written by the CLI, the same for every
+        # harness. An answer to a card comes only when no ask took it.
+        if not msg.get("xml"):
+            return
         if msg.get("event") != "message":
-            return  # reactions and notices
-        if msg.get("kind") == "answer":
-            return  # an answer to one of our own cards: ask already has it
+            kept = self._notices.setdefault(str(msg.get("room_id") or ""), [])
+            kept.append(str(msg["xml"]))
+            del kept[:-20]
+            return
         await self._dispatch(msg)
 
     async def _dispatch(self, msg: dict[str, Any]) -> None:
@@ -133,10 +180,24 @@ class ElfwhereAdapter(BasePlatformAdapter):
         room = self._rooms.get(room_id, {})
         is_dm = msg.get("why") == "dm" or room.get("members") == 2
         room_name = str(msg.get("room_name") or room.get("name") or room_id)
-        text = str(msg.get("text") or "")
-        context = msg.get("context")
-        if context and not is_dm:
-            text = f"{text}\n\n(context: {one_line(json.dumps(context, ensure_ascii=False), 1500)})"
+        typed = str(msg.get("text") or "")
+        known: dict[str, Any] = {}
+        telling = False
+        if is_command(msg):
+            text = typed
+            # A word Hermes doesn't know goes on to the agent
+            if "channel_prompt" in EVENT_FIELDS:
+                known["channel_prompt"] = self._help or None
+        else:
+            parts = [*self._notices.pop("", []), *self._notices.pop(room_id, []), str(msg["xml"])]
+            if "channel_prompt" in EVENT_FIELDS:
+                known["channel_prompt"] = self._help or None
+            elif self._help and room_id not in self._told:
+                parts.insert(0, self._help)
+                telling = True
+            if "typed_text" in EVENT_FIELDS:
+                known["typed_text"] = typed
+            text = "\n\n".join(parts)
         source = self.build_source(
             chat_id=room_id,
             chat_name=room_name,
@@ -155,8 +216,11 @@ class ElfwhereAdapter(BasePlatformAdapter):
                 raw_message=msg,
                 message_id=event_id,
                 timestamp=when,
+                **known,
             )
         )
+        if telling:
+            self._told.add(room_id)
 
     # ---- sending ------------------------------------------------------------
 
@@ -166,6 +230,7 @@ class ElfwhereAdapter(BasePlatformAdapter):
             stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=cli_env(self.account),
         )
         try:
             out, err = await asyncio.wait_for(proc.communicate(stdin.encode() if stdin is not None else None), timeout)

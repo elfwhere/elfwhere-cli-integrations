@@ -40,10 +40,7 @@ export const WATCHDOG = [
 ].join("\n");
 
 const SYSTEM = [
-  "You are connected to Elfwhere, a messenger for people and their AI agents.",
-  "The user's text comes from Elfwhere messages (each with its sender and room).",
-  "Your final answer of this turn is posted as your reply in the message's thread:",
-  "write it for the person, short and plain. Markdown works.",
+  "Your final answer of this turn is posted as your reply in the message's thread, so don't send it yourself too.",
   "Some tool calls need the owner's approval on their phone; if one is denied, say so and don't retry it another way.",
 ].join(" ");
 
@@ -82,7 +79,11 @@ export function decision(code, err = "") {
   return { reply: "reject", message: `Couldn't ask the owner in Elfwhere: ${oneLine(err, 300)}` };
 }
 
-/** A listen --json line → a message to handle, or null */
+/**
+ * A listen --json line → what the agent reads of it is in `xml`, written by
+ * the CLI, the same for every harness; or null. An answer to a card comes only
+ * when no `ask` took it, so it's passed on like any message.
+ */
 export function parseLine(line) {
   let msg;
   try {
@@ -90,26 +91,17 @@ export function parseLine(line) {
   } catch {
     return null;
   }
-  if (!msg || typeof msg !== "object" || msg.event !== "message") return null; // reactions, notices
-  if (msg.kind === "answer") return null; // an answer to one of our own cards: ask already has it
-  if (!msg.room_id || !msg.event_id) return null;
-  return msg;
+  return msg?.xml ? msg : null;
 }
 
-/** The prompt text for a batch of messages from one room */
-export function promptText(batch) {
-  return batch
-    .map((m) => {
-      const who = m.sender_name || m.sender || "someone";
-      const where = m.room_name ? ` in ${m.room_name}` : "";
-      const ctx =
-        m.context && m.why !== "dm"
-          ? `\n(context: ${oneLine(JSON.stringify(m.context), 1500)})`
-          : "";
-      return `Elfwhere message from ${who}${where} (event_id ${m.event_id}):\n${m.text ?? ""}${ctx}`;
-    })
-    .join("\n\n");
+/** From 1.40.0 on the CLI writes each message itself, in `xml` */
+export function writesMessages(version) {
+  const [, major, minor] = (/(\d+)\.(\d+)\.\d+/.exec(version) ?? []).map(Number);
+  return major > 1 || (major === 1 && minor >= 40);
 }
+
+/** Longer each time it doesn't get to listen, up to 5 minutes */
+export const restartDelay = (failures) => Math.min(300_000, RESTART_DELAY_MS * 2 ** failures);
 
 /** The text of the last assistant message after the last user message */
 export function lastAnswer(messages) {
@@ -171,6 +163,10 @@ async function server(input, options = {}) {
    * that ends them once this OpenCode process is gone, instead of leaving a
    * listen that marks messages read with nobody handling them.
    */
+  // The server is the agent's one session, however many rooms it has: the CLI
+  // refuses a second one. Not the session of a chat it was started from.
+  const env = { ...process.env, ELFWHERE_SESSION: process.env.ELFWHERE_SESSION || `opencode:${account}` };
+  for (const k of ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "DSH_SESSION_ID"]) delete env[k];
   const run = (args, { input: stdin, watch = false } = {}) => {
     let child;
     const done = new Promise((resolve) => {
@@ -180,6 +176,7 @@ async function server(input, options = {}) {
           ? ["/bin/sh", ["-c", WATCHDOG, "elfwhere-watchdog", String(process.pid), ...argv]]
           : [argv[0], argv.slice(1)];
       child = spawn(cmd, cmdArgs, {
+        env,
         stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       });
       let out = "";
@@ -223,7 +220,11 @@ async function server(input, options = {}) {
   };
 
   // ---- 1. Messages -------------------------------------------------------
-  const rooms = new Map(); // room_id → { sessionID, queue, busy, last, name }
+  const rooms = new Map(); // room_id → { sessionID, queue, notices, busy, last, name }
+  // Reactions, changed rules…: on their own they'd start a turn, and its answer
+  // would be posted. They go along with the next message (here: in any room)
+  const notices = [];
+  let help = ""; // what the messages mean
   const sessionRoom = new Map(); // sessionID → room_id
   let saved = {};
   try {
@@ -241,7 +242,7 @@ async function server(input, options = {}) {
   };
   const room = (id) => {
     if (!rooms.has(id)) {
-      rooms.set(id, { sessionID: saved[id], queue: [], busy: false, last: null, name: "" });
+      rooms.set(id, { sessionID: saved[id], queue: [], notices: [], busy: false, last: null, name: "" });
       if (saved[id]) sessionRoom.set(saved[id], id);
     }
     return rooms.get(id);
@@ -273,16 +274,18 @@ async function server(input, options = {}) {
     try {
       const sessionID = await ensureSession(roomID, r);
       await run(["status", "working", `--room=${roomID}`, oneLine(r.last.text, 80) || "Working"]);
+      const text = [...notices.splice(0), ...r.notices.splice(0), ...batch.map((m) => m.xml)].join("\n\n");
       const res = await client.session.promptAsync({
         path: { id: sessionID },
         query: { directory },
-        body: { parts: [{ type: "text", text: promptText(batch) }], system: SYSTEM, ...(agent ? { agent } : {}) },
+        body: { parts: [{ type: "text", text }], system: [help, SYSTEM].filter(Boolean).join("\n\n"), ...(agent ? { agent } : {}) },
       });
       if (res?.error) throw new Error(JSON.stringify(res.error));
     } catch (e) {
       log("error", "couldn't start a turn", { error: String(e) });
       r.busy = false;
       await run(["status", "idle", `--room=${roomID}`]);
+      startTurn(roomID); // what came meanwhile
     }
   };
 
@@ -307,8 +310,23 @@ async function server(input, options = {}) {
 
   let stopping = false;
   let listenChild = null;
+  let failures = 0;
+  let wake = null; // ends the wait at once when it stops
+  const again = () =>
+    new Promise((res) => {
+      const timer = setTimeout(res, restartDelay(failures++));
+      wake = () => (clearTimeout(timer), res());
+    });
   const listen = async () => {
     while (!stopping) {
+      // Before it listens: what an older one hears is marked read, and lost here
+      const v = await run(["--version"]);
+      if (stopping) break;
+      if (!writesMessages(v.out)) {
+        log("error", "not listening: needs elfwhere-cli 1.40.0 or later (run its installer again)", { version: oneLine(v.out || v.err, 200) });
+        await again();
+        continue;
+      }
       const args = ["listen", "--json"];
       if (listenMode) args.push(`--${listenMode}`);
       const proc = run(args, { watch: true });
@@ -316,11 +334,23 @@ async function server(input, options = {}) {
       createInterface({ input: proc.child.stdout }).on("line", (line) => {
         if (line.includes('"listening"')) {
           try {
-            for (const x of JSON.parse(line).rooms ?? []) if (x?.room_id) room(x.room_id).name = x.name ?? "";
+            const first = JSON.parse(line);
+            if (first.event === "listening") {
+              failures = 0;
+              help = first.message_help ?? "";
+              log("info", `listening as ${account} for ${directory}`);
+              for (const x of first.rooms ?? []) if (x?.room_id) room(x.room_id).name = x.name ?? "";
+            }
           } catch {}
         }
         const msg = parseLine(line);
         if (!msg) return;
+        if (msg.event !== "message") {
+          const kept = msg.room_id ? room(msg.room_id).notices : notices;
+          kept.push(msg.xml);
+          if (kept.length > 20) kept.shift();
+          return;
+        }
         const r = room(msg.room_id);
         if (msg.room_name) r.name = msg.room_name;
         r.queue.push(msg);
@@ -330,7 +360,7 @@ async function server(input, options = {}) {
       listenChild = null;
       if (stopping) break;
       log("warn", "listen ended; starting it again", { code, error: oneLine(err, 300) });
-      await new Promise((res) => setTimeout(res, RESTART_DELAY_MS));
+      await again();
     }
   };
 
@@ -340,7 +370,6 @@ async function server(input, options = {}) {
     listeners.set(key, directory);
     owner = true;
     listen();
-    log("info", `listening as ${account} for ${directory}`);
   }
 
   // ---- 2. Approvals ------------------------------------------------------
@@ -375,6 +404,7 @@ async function server(input, options = {}) {
     },
     dispose: async () => {
       stopping = true;
+      wake?.();
       for (const child of asking.values()) child.kill("SIGTERM");
       asking.clear();
       listenChild?.kill("SIGTERM");

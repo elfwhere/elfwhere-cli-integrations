@@ -1,15 +1,15 @@
 /**
  * elfwhere-dsh-listen
  *
- * Host plugin: runs `elfwhere-cli --as <account> listen --json`, and for every
- * message event delivers a user message through `agent.followup(...)`, which
- * queues a next turn and wakes the agent. Card answers (`kind: "answer"`) are
- * skipped: `elfwhere-cli ask` handles those.
+ * Host plugin: runs `elfwhere-cli --as <account> listen --json`, and delivers
+ * every message through `agent.followup(...)`, which queues a next turn and
+ * wakes the agent. The CLI writes the messages (`xml`), the same for every
+ * harness; this plugin passes them on unchanged.
  *
  * A plugin sees every session in the app, so the messages go only to the one
  * named in `sessionId`, and are heard only while it's open.
  */
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 
@@ -32,8 +32,9 @@ const DEFAULTS = {
   cli: 'elfwhere-cli',
   extraArgs: ['--mentions'],
   restartDelayMs: 3000,
-  includeContext: true,
 }
+
+const MAX_DELAY_MS = 300_000
 
 function log(level, message) {
   // Host plugins have no guaranteed logger; keep output terse and greppable.
@@ -47,62 +48,10 @@ function oneLine(value, max = 160) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }
 
-function formatWhere(where) {
-  if (!where) return ''
-  if (typeof where === 'string') {
-    return where === 'timeline' ? '' : `｜位置：${oneLine(where, 80)}`
-  }
-  if (typeof where === 'object') {
-    if (where.in === 'thread') {
-      const thread = where.thread_id ? `（thread_id ${where.thread_id}）` : ''
-      return `｜在话题里${thread}`
-    }
-    if (where.in === 'timeline') return ''
-    return `｜位置：${oneLine(JSON.stringify(where), 100)}`
-  }
-  return ''
-}
-
-/** Its own file, or `files` when several were sent at once, each with its ID */
-function formatFiles(account, event) {
-  const own = event.file ? [event.file] : []
-  const files = Array.isArray(event.files) ? [...own, ...event.files] : own
-  return files.map((file) => {
-    const name = typeof file === 'object' ? (file.name || 'file') : String(file)
-    const eventId = file.event_id || event.event_id || event.id || ''
-    const roomId = event.room_id || ''
-    return `发来文件 ${name}，用 elfwhere-cli --as ${account} download --room ${roomId} --event ${eventId} --out <path> 下载。`
-  })
-}
-
-export function formatMessage(account, event, includeContext) {
-  const sender = event.sender_name || event.sender || 'unknown'
-  const senderId = event.sender && event.sender_name ? ` <${event.sender}>` : ''
-  const room = event.room_name || event.room || event.room_id || 'unknown room'
-  const roomId = event.room_id || ''
-  const eventId = event.event_id || event.id || ''
-  const reason = event.delivery_reason ? `（${event.delivery_reason}）` : ''
-  const where = formatWhere(event.where)
-  const text = String(event.text ?? '').trim()
-  const body = [text, ...formatFiles(account, event)].filter(Boolean).join('\n')
-
-  const lines = [
-    `[Elfwhere] ${sender}${senderId} 在「${room}」发来消息${reason}${where}`,
-    `event_id: ${eventId}`,
-    '',
-    body,
-    '',
-    `回复：elfwhere-cli --as ${account} send --room ${roomId} --reply-to ${eventId} --text "…"`,
-  ]
-
-  if (includeContext && Array.isArray(event.context) && event.context.length > 0) {
-    lines.push('', '上下文（最近两条）：')
-    for (const item of event.context.slice(-2)) {
-      const who = item.sender_name || item.sender || 'unknown'
-      lines.push(`- ${who}: ${oneLine(item.text, 220)}`)
-    }
-  }
-  return lines.join('\n')
+/** From 1.40.0 on the CLI writes each message itself, in `xml` */
+export function writesMessages(version) {
+  const [, major, minor] = (/(\d+)\.(\d+)\.\d+/.exec(version) ?? []).map(Number)
+  return major > 1 || (major === 1 && minor >= 40)
 }
 
 /** Needed to reach agents that already exist when the plugin loads. */
@@ -131,8 +80,15 @@ export function apply(ctx, config = {}) {
   /** Delivered event ids; a restarted listen can replay unread messages. */
   const seen = new Set()
   let child = null
+  let checking = false
   let disposed = false
   let restartTimer = null
+  let failures = 0
+  /** What the agent is told once in its session: the elements, how to reply */
+  let help = ''
+  let told = false
+  /** Reactions, changed rules…: they go along with the next message */
+  const notices = []
 
   function deliver(text) {
     if (!agent) {
@@ -142,9 +98,10 @@ export function apply(ctx, config = {}) {
     }
     try {
       agent.followup(createUserMessage({
-        content: [{ type: 'text', text }],
+        content: [{ type: 'text', text: [told ? '' : help, text].filter(Boolean).join('\n\n') }],
         source: { kind: 'user' },
       }))
+      if (help) told = true
     } catch (error) {
       log('error', `followup failed: ${error && error.message ? error.message : error}`)
     }
@@ -167,23 +124,29 @@ export function apply(ctx, config = {}) {
       return
     }
     if (!event || typeof event !== 'object') return
-    // Card answers belong to `elfwhere-cli ask`; do not wake the agent for them.
-    if (event.kind === 'answer') return
-    if (event.event && event.event !== 'message') return
-    const hasText = typeof event.text === 'string' && event.text.trim() !== ''
-    const hasFile = Boolean(event.file) || (Array.isArray(event.files) && event.files.length > 0)
-    if (!hasText && !hasFile) return
-    const eventId = event.event_id || event.id
+    if (event.event === 'listening') {
+      failures = 0
+      help = event.reply_help || ''
+      log('warn', `listening as ${account} via ${settings.cli || DEFAULTS.cli}`)
+      return
+    }
+    if (!event.xml) return
+    if (event.event !== 'message') {
+      notices.push(event.xml)
+      if (notices.length > 20) notices.shift()
+      return
+    }
+    const eventId = event.event_id
     if (eventId) {
       if (seen.has(eventId)) return
       seen.add(eventId)
       if (seen.size > 500) seen.delete(seen.values().next().value)
     }
-    deliver(formatMessage(account, event, settings.includeContext))
+    deliver([...notices.splice(0), event.xml].join('\n\n'))
   }
 
-  function start() {
-    if (disposed || !agent || child) return
+  async function start() {
+    if (disposed || !agent || child || checking) return
     const args = ['--as', account, 'listen', '--json', ...(settings.extraArgs || [])]
     const command = settings.cli || DEFAULTS.cli
     // As in that session's own shell: the CLI refuses an account that belongs
@@ -192,6 +155,17 @@ export function apply(ctx, config = {}) {
     const env = { ...process.env, DSH_SESSION_ID: sessionId }
     delete env.CLAUDE_CODE_SESSION_ID
     delete env.CODEX_THREAD_ID
+    // Before it listens: what an older one hears is marked read, and lost here
+    checking = true
+    const version = await new Promise((done) =>
+      execFile(command, ['--version'], { timeout: 20_000, env }, (error, out) => done(oneLine(out || error?.message, 200))))
+    checking = false
+    if (disposed || !agent || child) return
+    if (!writesMessages(version)) {
+      log('error', `not listening as ${account}: needs elfwhere-cli 1.40.0 or later (run its installer again), this is: ${version}`)
+      scheduleRestart()
+      return
+    }
     let own
     try {
       own = child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env })
@@ -220,17 +194,19 @@ export function apply(ctx, config = {}) {
       if (child !== own) return
       child = null
       if (disposed) return
-      log('warn', `listen exited (${signal || code}); restarting in ${settings.restartDelayMs}ms`)
+      log('warn', `listen exited (${signal || code})`)
       scheduleRestart()
     })
   }
 
   function scheduleRestart() {
     if (disposed || !agent || restartTimer) return
+    // Longer each time it doesn't get to listen, up to 5 minutes
+    const first = Math.max(500, Number(settings.restartDelayMs) || DEFAULTS.restartDelayMs)
     restartTimer = setTimeout(() => {
       restartTimer = null
       start()
-    }, Math.max(500, Number(settings.restartDelayMs) || DEFAULTS.restartDelayMs))
+    }, Math.max(first, Math.min(MAX_DELAY_MS, first * 2 ** failures++)))
   }
 
   function stopListening() {
@@ -256,9 +232,10 @@ export function apply(ctx, config = {}) {
   function opened(created) {
     if (created?.id !== sessionId || typeof created.followup !== 'function') return
     agent = created
+    told = false
+    failures = 0
     flushPending()
     start()
-    log('warn', `listening as ${account} via ${settings.cli || DEFAULTS.cli}`)
   }
 
   // 'agent/created' fires once per agent, so a plugin installed into a running
