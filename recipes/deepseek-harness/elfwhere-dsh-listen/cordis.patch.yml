@@ -3,6 +3,9 @@
       name: 'elfwhere-dsh-listen'
       config:
         account: ''
+        # Required: the DSH session this account runs in, so its messages reach
+        # no other agent. In that session's shell: echo $DSH_SESSION_ID
+        sessionId: ''
         cli: elfwhere-cli
         extraArgs: ['--mentions']
         restartDelayMs: 3000

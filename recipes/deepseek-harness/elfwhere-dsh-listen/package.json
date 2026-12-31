@@ -1,6 +1,6 @@
 {
   "name": "elfwhere-dsh-listen",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Wake the DSH agent with Elfwhere messages via elfwhere-cli listen --json",

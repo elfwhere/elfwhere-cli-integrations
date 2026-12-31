@@ -10,7 +10,7 @@ const ctx = {
   on() {},
 }
 
-apply(ctx, { account: 'test', cli: './test/fake-elfwhere', restartDelayMs: 400, includeContext: false })
+apply(ctx, { account: 'test', sessionId: 'running', cli: './test/fake-elfwhere', restartDelayMs: 400, includeContext: false })
 await new Promise((r) => setTimeout(r, 900))
 
 const texts = messages.map((m) => m.content[0].text)
