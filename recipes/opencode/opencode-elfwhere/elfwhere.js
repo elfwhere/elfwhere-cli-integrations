@@ -338,6 +338,7 @@ async function server(input, options = {}) {
             if (first.event === "listening") {
               failures = 0;
               help = first.message_help ?? "";
+              log("info", `listening as ${account} for ${directory}`);
               for (const x of first.rooms ?? []) if (x?.room_id) room(x.room_id).name = x.name ?? "";
             }
           } catch {}
@@ -369,7 +370,6 @@ async function server(input, options = {}) {
     listeners.set(key, directory);
     owner = true;
     listen();
-    log("info", `listening as ${account} for ${directory}`);
   }
 
   // ---- 2. Approvals ------------------------------------------------------

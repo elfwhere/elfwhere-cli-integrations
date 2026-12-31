@@ -79,7 +79,6 @@ class ElfwhereAdapter(BasePlatformAdapter):
         self._stopping = False
         self._task = asyncio.create_task(self._listen_forever())
         self._mark_connected()
-        logger.info("Elfwhere: listening as %s (%s)", self.account, self.listen_mode)
         return True
 
     async def disconnect(self) -> None:
@@ -155,6 +154,7 @@ class ElfwhereAdapter(BasePlatformAdapter):
         if msg.get("event") == "listening":
             self._failures = 0
             self._help = str(msg.get("message_help") or "")
+            logger.info("Elfwhere: listening as %s (%s)", self.account, self.listen_mode)
             for room in msg.get("rooms") or []:
                 if isinstance(room, dict) and room.get("room_id"):
                     self._rooms[room["room_id"]] = room

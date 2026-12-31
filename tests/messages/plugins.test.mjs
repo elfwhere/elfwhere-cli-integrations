@@ -111,6 +111,7 @@ for (const [name, plugin] of Object.entries(PLUGINS))
       assert.ok(!calls.some((c) => c.args[2] === "listen"), "it doesn't listen");
       assert.deepEqual(turns, []);
       assert.match(err, /1\.40\.0/);
+      assert.doesNotMatch(err, /(?<!not )listening as/);
     });
 
     test("the CLI is told which session speaks", async () => {

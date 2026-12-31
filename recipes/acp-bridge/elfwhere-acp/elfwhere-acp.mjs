@@ -557,6 +557,7 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
             if (first.event === "listening") {
               failures = 0;
               help = first.message_help ?? "";
+              log(`listening as ${o.account}; ${o.name} works in ${o.cwd}`);
               for (const x of first.rooms ?? []) if (x?.room_id) room(x.room_id).name = x.name ?? "";
             }
           } catch {}
@@ -592,7 +593,6 @@ export function bridge(o, { log = (...a) => console.error("[elfwhere]", ...a) } 
 
   return {
     start: () => {
-      log(`listening as ${o.account}; ${o.name} works in ${o.cwd}`);
       harness().catch((e) => log(`${o.name} didn't start:`, String(e.message ?? e)));
       return listen();
     },
